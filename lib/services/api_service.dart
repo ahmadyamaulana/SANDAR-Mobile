@@ -6,60 +6,101 @@ class ApiResult {
   final bool ok;
   final String message;
   final Map<String, dynamic>? user;
-  ApiResult(this.ok, this.message, [this.user]);
+  final Map<String, dynamic> data;
+  ApiResult(this.ok, this.message, [this.user, this.data = const {}]);
 }
 
 class ApiService {
   static const baseUrl = 'https://sandar-production.up.railway.app/api/v1';
   static const _storage = FlutterSecureStorage();
 
-  static Map<String, String> get _headers => {
-        'Content-Type': 'application/json',
-        'Accept': 'application/json',
-      };
-
   static Future<String?> getToken() => _storage.read(key: 'token');
 
   static Future<Map<String, String>> authHeaders() async {
     final token = await getToken();
-    return {..._headers, if (token != null) 'Authorization': 'Bearer $token'};
+    return {
+      'Content-Type': 'application/json',
+      'Accept': 'application/json',
+      if (token != null) 'Authorization': 'Bearer $token',
+    };
   }
 
-  static Future<ApiResult> _send(String path, Map<String, dynamic> body) async {
+  static Future<ApiResult> _request(String method, String path,
+      {Map<String, dynamic>? body, bool saveToken = false}) async {
     try {
-      final res = await http.post(
-        Uri.parse('$baseUrl/$path'),
-        headers: _headers,
-        body: jsonEncode(body),
-      );
-      final data = jsonDecode(res.body) as Map<String, dynamic>;
-
-      if (res.statusCode == 200 || res.statusCode == 201) {
-        await _storage.write(key: 'token', value: data['token']);
-        return ApiResult(true, data['message'] ?? 'Berhasil',
-            data['user'] as Map<String, dynamic>?);
+      final uri = Uri.parse('$baseUrl/$path');
+      final headers = await authHeaders();
+      final enc = body == null ? null : jsonEncode(body);
+      late http.Response res;
+      switch (method) {
+        case 'POST':
+          res = await http.post(uri, headers: headers, body: enc);
+          break;
+        case 'PUT':
+          res = await http.put(uri, headers: headers, body: enc);
+          break;
+        case 'PATCH':
+          res = await http.patch(uri, headers: headers, body: enc);
+          break;
+        case 'DELETE':
+          res = await http.delete(uri, headers: headers);
+          break;
+        default:
+          res = await http.get(uri, headers: headers);
       }
 
-      String msg = data['message'] ?? 'Terjadi kesalahan';
-      if (data['errors'] is Map && (data['errors'] as Map).isNotEmpty) {
-        msg = ((data['errors'] as Map).values.first as List).first.toString();
+      Map<String, dynamic> data = {};
+      try {
+        final d = jsonDecode(res.body);
+        if (d is Map<String, dynamic>) data = d;
+      } catch (_) {}
+
+      if (res.statusCode >= 200 && res.statusCode < 300) {
+        if (saveToken && data['token'] != null) {
+          await _storage.write(key: 'token', value: data['token'].toString());
+        }
+        final u = data['user'];
+        return ApiResult(
+          true,
+          data['message']?.toString() ?? 'Berhasil',
+          u is Map ? Map<String, dynamic>.from(u) : null,
+          data,
+        );
       }
-      return ApiResult(false, msg);
+
+      String msg = data['message']?.toString() ?? 'Terjadi kesalahan (${res.statusCode})';
+      final errs = data['errors'];
+      if (errs is Map && errs.isNotEmpty) {
+        final first = errs.values.first;
+        if (first is List && first.isNotEmpty) msg = first.first.toString();
+      }
+      return ApiResult(false, msg, null, data);
     } catch (e) {
       return ApiResult(false, 'Tidak bisa terhubung ke server');
     }
   }
 
+  static Future<ApiResult> get(String path) => _request('GET', path);
+  static Future<ApiResult> post(String path, [Map<String, dynamic>? body]) =>
+      _request('POST', path, body: body ?? {});
+  static Future<ApiResult> put(String path, Map<String, dynamic> body) =>
+      _request('PUT', path, body: body);
+  static Future<ApiResult> patch(String path, Map<String, dynamic> body) =>
+      _request('PATCH', path, body: body);
+  static Future<ApiResult> delete(String path) => _request('DELETE', path);
+
   static Future<ApiResult> login(String email, String password) =>
-      _send('login', {'email': email, 'password': password});
+      _request('POST', 'login',
+          body: {'email': email, 'password': password}, saveToken: true);
 
   static Future<ApiResult> register(String name, String email, String password) =>
-      _send('register',
-          {'name': name, 'email': email, 'password': password, 'role': 'buyer'});
+      _request('POST', 'register',
+          body: {'name': name, 'email': email, 'password': password, 'role': 'buyer'},
+          saveToken: true);
 
   static Future<void> logout() async {
     try {
-      await http.post(Uri.parse('$baseUrl/logout'), headers: await authHeaders());
+      await _request('POST', 'logout', body: {});
     } finally {
       await _storage.delete(key: 'token');
     }
