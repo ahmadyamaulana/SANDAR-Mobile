@@ -1,3 +1,5 @@
+import 'home_screen.dart';
+import '../services/api_service.dart';
 import 'package:flutter/material.dart';
 import '../core/theme/app_theme.dart';
 
@@ -18,40 +20,51 @@ class _LoginScreenState extends State<LoginScreen> {
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
 
-  void _submitForm() {
+  bool _sedangKirim = false;
+
+  Future<void> _submitForm() async {
+    if (_sedangKirim) return;
+
+    final email = _emailController.text.trim();
+    final password = _passwordController.text;
+    final nama = _nameController.text.trim();
+
+    String? error;
+    if (!_isLoginMode && nama.isEmpty) {
+      error = 'Nama lengkap wajib diisi.';
+    } else if (email.isEmpty || !email.contains('@')) {
+      error = 'Masukkan alamat email yang valid (contoh: nama@student.untidar.ac.id).';
+    } else if (password.length < 8) {
+      error = 'Kata sandi minimal 8 karakter.';
+    }
+
+    if (error != null) {
+      setState(() => _errorMessage = error);
+      return;
+    }
+
     setState(() {
-      final email = _emailController.text.trim();
-      final password = _passwordController.text;
-
-      if (!_isLoginMode && _nameController.text.trim().isEmpty) {
-        _errorMessage = 'Nama lengkap wajib diisi.';
-        return;
-      }
-      if (email.isEmpty || !email.contains('@')) {
-        _errorMessage = 'Masukkan alamat email yang valid (contoh: nama@student.untidar.ac.id).';
-        return;
-      }
-      if (password.length < 8) {
-        _errorMessage = 'Kata sandi minimal 8 karakter.';
-        return;
-      }
-
       _errorMessage = null;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          behavior: SnackBarBehavior.floating,
-          backgroundColor: AppTheme.darkTeal,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-          content: Text(
-            _isLoginMode
-                ? 'Validasi berhasil! Siap memanggil POST /api/v1/login'
-                : 'Validasi berhasil! Siap memanggil POST /api/v1/register',
-          ),
-        ),
-      );
+      _sedangKirim = true;
     });
-  }
 
+    final result = _isLoginMode
+        ? await ApiService.login(email, password)
+        : await ApiService.register(nama, email, password);
+
+    if (!mounted) return;
+
+    setState(() {
+      _sedangKirim = false;
+      if (!result.ok) _errorMessage = result.message;
+    });
+
+    if (result.ok) {
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute(builder: (_) => HomeScreen(user: result.user)),
+      );
+    }
+  }
   @override
   void dispose() {
     _nameController.dispose();
