@@ -1,4 +1,7 @@
-﻿import 'package:flutter/material.dart';
+import 'dart:async';
+import 'dart:convert';
+import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../core/format.dart';
 import '../core/theme/app_theme.dart';
 import '../services/api_service.dart';
@@ -20,6 +23,22 @@ class CartItem {
     return '${menu['id']}|${ids.join(',')}';
   }
 }
+
+bool _flag(dynamic v) => v == true || v == 1 || v == '1';
+
+bool _tersedia(Map<String, dynamic> m) =>
+    _flag(m['is_available']) && toInt(m['stock']) > 0;
+
+int _sellerIdOf(Map<String, dynamic> m) {
+  final s = m['seller'];
+  return toInt(s is Map ? s['id'] : m['seller_id']);
+}
+
+List<Map<String, dynamic>> _menusOf(Map<String, dynamic> kantin) =>
+    kantin['menus'] as List<Map<String, dynamic>>;
+
+int _jumlahTersedia(Map<String, dynamic> kantin) =>
+    _menusOf(kantin).where(_tersedia).length;
 
 class BuyerScreen extends StatefulWidget {
   final Map<String, dynamic>? user;
@@ -43,12 +62,25 @@ class _BuyerScreenState extends State<BuyerScreen> {
   String _payment = 'QRIS';
   bool _sending = false;
   int? _payingId;
+  Timer? _poll;
+  bool _fromCache = false;
+  int? _canteenId;
+  String _cari = '';
+  final TextEditingController _cariCtl = TextEditingController();
 
   @override
   void initState() {
     super.initState();
     _loadMenus();
     _loadOrders();
+    _poll = Timer.periodic(const Duration(seconds: 15), (_) => _cekNotif());
+  }
+
+  @override
+  void dispose() {
+    _poll?.cancel();
+    _cariCtl.dispose();
+    super.dispose();
   }
 
   void _snack(String msg) {
@@ -62,14 +94,45 @@ class _BuyerScreenState extends State<BuyerScreen> {
     );
   }
 
+  // Notifikasi baru (mis. "Pesanan siap diambil")
+  Future<void> _cekNotif() async {
+    final r = await ApiService.get('notifications');
+    if (!mounted || !r.ok) return;
+    final baru = asMapList(r.data['notifications'])
+        .where((n) => n['read_at'] == null)
+        .toList();
+    if (baru.isEmpty) return;
+    await ApiService.post('notifications/read');
+    if (!mounted) return;
+    _snack('${baru.first['title']}: ${baru.first['body']}');
+    _loadOrders();
+  }
+
+  // Katalog disimpan di cache supaya tetap tampil saat server tidak terjangkau
   Future<void> _loadMenus() async {
+    final prefs = await SharedPreferences.getInstance();
     final r = await ApiService.get('menus');
     if (!mounted) return;
-    setState(() {
-      _loadingMenus = false;
-      if (r.ok) {
+    if (r.ok) {
+      await prefs.setString('cache_menus',
+          jsonEncode({'menus': r.data['menus'], 'addons': r.data['addons']}));
+      setState(() {
+        _loadingMenus = false;
         _menus = asMapList(r.data['menus']);
         _addons = asMapList(r.data['addons']);
+        _errMenus = null;
+        _fromCache = false;
+      });
+      return;
+    }
+    final raw = prefs.getString('cache_menus');
+    setState(() {
+      _loadingMenus = false;
+      if (raw != null) {
+        final d = jsonDecode(raw) as Map<String, dynamic>;
+        _menus = asMapList(d['menus']);
+        _addons = asMapList(d['addons']);
+        _fromCache = true;
         _errMenus = null;
       } else {
         _errMenus = r.message;
@@ -91,7 +154,76 @@ class _BuyerScreenState extends State<BuyerScreen> {
     });
   }
 
+  // ---------- Kantin (dikelompokkan dari daftar menu) ----------
+
+  List<Map<String, dynamic>> get _canteens {
+    final byId = <int, Map<String, dynamic>>{};
+    for (final m in _menus) {
+      final id = _sellerIdOf(m);
+      final s = m['seller'];
+      final c = byId.putIfAbsent(
+        id,
+        () => <String, dynamic>{
+          'id': id,
+          'name': s is Map ? '${s['name']}' : 'Kantin',
+          'menus': <Map<String, dynamic>>[],
+        },
+      );
+      _menusOf(c).add(m);
+    }
+    final list = byId.values.toList();
+    list.sort((a, b) {
+      final oa = _jumlahTersedia(a) > 0 ? 0 : 1;
+      final ob = _jumlahTersedia(b) > 0 ? 0 : 1;
+      if (oa != ob) return oa.compareTo(ob);
+      return '${a['name']}'
+          .toLowerCase()
+          .compareTo('${b['name']}'.toLowerCase());
+    });
+    return list;
+  }
+
+  Map<String, dynamic>? _canteenDipilih(List<Map<String, dynamic>> list) {
+    for (final c in list) {
+      if (toInt(c['id']) == _canteenId) return c;
+    }
+    return null;
+  }
+
+  int? get _cartCanteenId =>
+      _cart.isEmpty ? null : _sellerIdOf(_cart.first.menu);
+
+  String get _cartCanteenName {
+    if (_cart.isEmpty) return '';
+    final s = _cart.first.menu['seller'];
+    return s is Map ? '${s['name']}' : 'kantin';
+  }
+
+  // ---------- Keranjang ----------
+
   Future<void> _tambah(Map<String, dynamic> menu) async {
+    final kantinKeranjang = _cartCanteenId;
+    if (kantinKeranjang != null && kantinKeranjang != _sellerIdOf(menu)) {
+      final ganti = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Ganti kantin?'),
+          content: Text(
+              'Keranjangmu berisi pesanan dari $_cartCanteenName. Satu pesanan hanya untuk satu kantin. Kosongkan keranjang dan pesan dari kantin ini?'),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Batal')),
+            FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('Kosongkan')),
+          ],
+        ),
+      );
+      if (ganti != true || !mounted) return;
+      setState(() => _cart.clear());
+    }
+
     final chosen = <int>{};
     int qty = 1;
     final stok = toInt(menu['stock']);
@@ -164,7 +296,7 @@ class _BuyerScreenState extends State<BuyerScreen> {
               const SizedBox(height: 12),
               ElevatedButton(
                 onPressed: () => Navigator.pop(ctx, true),
-                child: Text('Tambah ke Keranjang  •  ${rupiah(total)}'),
+                child: Text('Tambah ke Keranjang  \u2022  ${rupiah(total)}'),
               ),
             ],
           ),
@@ -189,6 +321,11 @@ class _BuyerScreenState extends State<BuyerScreen> {
   }
 
   int get _total => _cart.fold<int>(0, (s, c) => s + c.subtotal);
+
+  int get _estimasi => _cart.fold<int>(0, (m, c) {
+        final p = toInt(c.menu['prep_minutes']);
+        return p > m ? p : m;
+      });
 
   Future<void> _pilihJam() async {
     final t = await showTimePicker(
@@ -224,6 +361,7 @@ class _BuyerScreenState extends State<BuyerScreen> {
 
     if (!r.ok) {
       _snack(r.message);
+      _loadMenus();
       return;
     }
     setState(() {
@@ -238,23 +376,75 @@ class _BuyerScreenState extends State<BuyerScreen> {
 
   Future<void> _bayar(Map<String, dynamic> o) async {
     setState(() => _payingId = toInt(o['id']));
-    final r = await ApiService.post('orders/${o['id']}/pay');
+    final r = await ApiService.post('orders/${o['id']}/payment');
+    if (!mounted) return;
+    if (!r.ok) {
+      setState(() => _payingId = null);
+      _snack(r.message);
+      _loadOrders();
+      return;
+    }
+
+    final pay = r.data['payment'] is Map
+        ? Map<String, dynamic>.from(r.data['payment'])
+        : <String, dynamic>{};
+    final simulasi = pay['simulation'] == true;
+    final batas = DateTime.tryParse('${pay['expires_at']}')?.toLocal();
+
+    final lanjut = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Selesaikan Pembayaran'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Metode: ${pay['method']}'),
+            Text('Total: ${rupiah(pay['amount'])}',
+                style: const TextStyle(fontWeight: FontWeight.w700)),
+            Text('Referensi: ${pay['reference']}'),
+            if (batas != null)
+              Text('Bayar sebelum ${TimeOfDay.fromDateTime(batas).format(ctx)}'),
+            const SizedBox(height: 10),
+            Text('${pay['instruction']}',
+                style: const TextStyle(color: AppTheme.textMuted)),
+          ],
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Nanti')),
+          if (simulasi)
+            FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('Simulasikan Bayar')),
+        ],
+      ),
+    );
+
+    if (lanjut != true) {
+      if (mounted) setState(() => _payingId = null);
+      return;
+    }
+
+    final s = await ApiService.post('orders/${o['id']}/simulate-payment');
     if (!mounted) return;
     setState(() => _payingId = null);
-    if (!r.ok) {
-      _snack(r.message);
+    if (!s.ok) {
+      _snack(s.message);
       return;
     }
     await _loadOrders();
     if (!mounted) return;
-    final order = r.data['order'];
-    final code = order is Map ? order['verification_code'] : null;
+    final order = s.data['order'];
+    final antrean = order is Map ? order['queue_number'] : '-';
+    final code = order is Map ? order['verification_code'] : '-';
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Pembayaran berhasil'),
         content: Text(
-            'Kode verifikasi pesananmu: $code\n\nTunjukkan kode ini ke penjual saat mengambil pesanan.'),
+            'Nomor antrean: $antrean\nKode verifikasi: $code\n\nTunjukkan kode ini ke penjual saat mengambil pesanan.'),
         actions: [
           TextButton(
               onPressed: () => Navigator.pop(ctx), child: const Text('OK')),
@@ -274,75 +464,282 @@ class _BuyerScreenState extends State<BuyerScreen> {
     );
   }
 
+  BoxDecoration get _kartu => BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        boxShadow: [
+          BoxShadow(
+              color: AppTheme.primaryTeal.withValues(alpha: 0.08),
+              blurRadius: 14,
+              offset: const Offset(0, 4)),
+        ],
+      );
+
+  Widget _ikon(IconData icon) => Container(
+        color: AppTheme.lightTeal,
+        child: Icon(icon, color: AppTheme.primaryTeal),
+      );
+
+  Widget _foto(String url, double ukuran, IconData icon) {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(14),
+      child: SizedBox(
+        width: ukuran,
+        height: ukuran,
+        child: url.isEmpty
+            ? _ikon(icon)
+            : Image.network(url,
+                fit: BoxFit.cover,
+                errorBuilder: (context, error, stackTrace) => _ikon(icon)),
+      ),
+    );
+  }
+
+  // ---------- Tab Menu: daftar kantin -> menu kantin ----------
+
   Widget _menuTab() {
     if (_loadingMenus) {
       return const Center(child: CircularProgressIndicator());
     }
+    final kantin = _canteens;
+    final aktif = _canteenDipilih(kantin);
     return _scroll(_loadMenus, [
-      if (_errMenus != null) Text(_errMenus!),
-      const Text('Menu Tersedia',
-          style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
-      const SizedBox(height: 12),
-      if (_menus.isEmpty && _errMenus == null)
-        const Text('Belum ada menu tersedia.'),
-      ..._menus.map((m) {
-        final penjual = m['seller'] is Map ? m['seller']['name'] : '-';
-        return Container(
+      if (_fromCache)
+        Container(
           margin: const EdgeInsets.only(bottom: 12),
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(18),
-            boxShadow: [
-              BoxShadow(
-                  color: AppTheme.primaryTeal.withValues(alpha: 0.08),
-                  blurRadius: 14,
-                  offset: const Offset(0, 4)),
+            color: const Color(0xFFFFF7ED),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: const Color(0xFFFED7AA)),
+          ),
+          child: const Row(
+            children: [
+              Icon(Icons.wifi_off_rounded,
+                  size: 18, color: AppTheme.accentOrange),
+              SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                    'Tidak bisa terhubung ke server. Menampilkan data terakhir yang tersimpan.',
+                    style: TextStyle(fontSize: 12.5)),
+              ),
             ],
           ),
+        ),
+      if (_errMenus != null) Text(_errMenus!),
+      if (aktif == null) ..._daftarKantin(kantin) else ..._daftarMenu(aktif),
+    ]);
+  }
+
+  List<Widget> _daftarKantin(List<Map<String, dynamic>> semua) {
+    final q = _cari.trim().toLowerCase();
+    final list = q.isEmpty
+        ? semua
+        : semua.where((c) {
+            if ('${c['name']}'.toLowerCase().contains(q)) return true;
+            return _menusOf(c)
+                .any((m) => '${m['name']}'.toLowerCase().contains(q));
+          }).toList();
+    return [
+      const Text('Pilih Kantin',
+          style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+      const SizedBox(height: 4),
+      const Text('Pilih kantin dulu, lalu pilih menunya.',
+          style: TextStyle(color: AppTheme.textMuted, fontSize: 13)),
+      const SizedBox(height: 12),
+      TextField(
+        controller: _cariCtl,
+        onChanged: (v) => setState(() => _cari = v),
+        decoration: InputDecoration(
+          hintText: 'Cari kantin atau menu',
+          prefixIcon: const Icon(Icons.search),
+          suffixIcon: _cari.isEmpty
+              ? null
+              : IconButton(
+                  icon: const Icon(Icons.close),
+                  onPressed: () {
+                    _cariCtl.clear();
+                    setState(() => _cari = '');
+                  },
+                ),
+        ),
+      ),
+      const SizedBox(height: 12),
+      if (list.isEmpty)
+        Text(_menus.isEmpty && _errMenus == null
+            ? 'Belum ada kantin yang buka.'
+            : 'Tidak ada kantin atau menu yang cocok.'),
+      ...list.map(_kartuKantin),
+    ];
+  }
+
+  Widget _kartuKantin(Map<String, dynamic> c) {
+    final menus = _menusOf(c);
+    final buka = _jumlahTersedia(c);
+    final foto = menus
+        .map((m) => '${m['image_url'] ?? ''}')
+        .firstWhere((u) => u.isNotEmpty && u != 'null', orElse: () => '');
+    final siap = menus.where(_tersedia).toList();
+    final cepat = siap.isEmpty
+        ? 0
+        : siap.map((m) => toInt(m['prep_minutes'])).reduce((a, b) => a < b ? a : b);
+    final q = _cari.trim().toLowerCase();
+    final cocok = (q.isEmpty || '${c['name']}'.toLowerCase().contains(q))
+        ? <String>[]
+        : menus
+            .where((m) => '${m['name']}'.toLowerCase().contains(q))
+            .map((m) => '${m['name']}')
+            .take(2)
+            .toList();
+    final info = buka > 0
+        ? '$buka menu tersedia${cepat > 0 ? '  \u2022  mulai \u00B1$cepat mnt' : ''}'
+        : 'Semua menu sedang habis';
+
+    return Opacity(
+      opacity: buka > 0 ? 1 : 0.55,
+      child: GestureDetector(
+        onTap: () => setState(() {
+          _canteenId = toInt(c['id']);
+          _cariCtl.clear();
+          _cari = '';
+        }),
+        child: Container(
+          margin: const EdgeInsets.only(bottom: 12),
+          padding: const EdgeInsets.all(14),
+          decoration: _kartu,
           child: Row(
             children: [
-              Container(
-                width: 52,
-                height: 52,
-                decoration: BoxDecoration(
-                  color: AppTheme.lightTeal,
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                child: const Icon(Icons.fastfood_rounded,
-                    color: AppTheme.primaryTeal),
-              ),
+              _foto(foto, 64, Icons.storefront_rounded),
               const SizedBox(width: 14),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('${m['name']}',
+                    Text('${c['name']}',
                         style: const TextStyle(
-                            fontSize: 16, fontWeight: FontWeight.w700)),
-                    Text('Penjual: $penjual  •  Stok ${toInt(m['stock'])}',
+                            fontSize: 16, fontWeight: FontWeight.w800)),
+                    const SizedBox(height: 2),
+                    Text(info,
                         style: const TextStyle(
                             color: AppTheme.textMuted, fontSize: 12)),
-                    const SizedBox(height: 4),
-                    Text(rupiah(m['price']),
-                        style: const TextStyle(
-                            color: AppTheme.accentOrange,
-                            fontWeight: FontWeight.w800)),
+                    if (cocok.isNotEmpty)
+                      Text('Ada: ${cocok.join(', ')}',
+                          style: const TextStyle(
+                              color: AppTheme.primaryTeal,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600)),
                   ],
                 ),
               ),
-              IconButton.filled(
-                onPressed: () => _tambah(m),
-                icon: const Icon(Icons.add),
-                style: IconButton.styleFrom(
-                    backgroundColor: AppTheme.primaryTeal),
-              ),
+              const Icon(Icons.chevron_right, color: AppTheme.textMuted),
             ],
           ),
-        );
-      }),
-    ]);
+        ),
+      ),
+    );
   }
+
+  List<Widget> _daftarMenu(Map<String, dynamic> c) {
+    final menus = List<Map<String, dynamic>>.from(_menusOf(c));
+    menus.sort((a, b) {
+      final oa = _tersedia(a) ? 0 : 1;
+      final ob = _tersedia(b) ? 0 : 1;
+      if (oa != ob) return oa.compareTo(ob);
+      return '${a['name']}'
+          .toLowerCase()
+          .compareTo('${b['name']}'.toLowerCase());
+    });
+    final kantinKeranjang = _cartCanteenId;
+    final beda = kantinKeranjang != null && kantinKeranjang != toInt(c['id']);
+
+    return [
+      Row(
+        children: [
+          IconButton(
+            onPressed: () => setState(() => _canteenId = null),
+            icon: const Icon(Icons.arrow_back),
+          ),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('${c['name']}',
+                    style: const TextStyle(
+                        fontSize: 18, fontWeight: FontWeight.w800)),
+                Text('${_jumlahTersedia(c)} dari ${menus.length} menu tersedia',
+                    style: const TextStyle(
+                        color: AppTheme.textMuted, fontSize: 12)),
+              ],
+            ),
+          ),
+        ],
+      ),
+      const SizedBox(height: 12),
+      if (beda)
+        Container(
+          margin: const EdgeInsets.only(bottom: 12),
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: const Color(0xFFFFF7ED),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: const Color(0xFFFED7AA)),
+          ),
+          child: Text(
+              'Keranjangmu berisi pesanan dari $_cartCanteenName. Menambah menu dari kantin ini akan mengosongkannya.',
+              style: const TextStyle(fontSize: 12.5)),
+        ),
+      ...menus.map(_kartuMenu),
+    ];
+  }
+
+  Widget _kartuMenu(Map<String, dynamic> m) {
+    final stok = toInt(m['stock']);
+    final tersedia = _tersedia(m);
+    final foto = '${m['image_url'] ?? ''}';
+    final prep = toInt(m['prep_minutes']);
+    final info =
+        '${tersedia ? 'Stok $stok' : 'Habis'}${prep > 0 ? '  \u2022  \u00B1$prep mnt' : ''}';
+    return Opacity(
+      opacity: tersedia ? 1 : 0.55,
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 12),
+        padding: const EdgeInsets.all(14),
+        decoration: _kartu,
+        child: Row(
+          children: [
+            _foto(foto == 'null' ? '' : foto, 56, Icons.fastfood_rounded),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('${m['name']}',
+                      style: const TextStyle(
+                          fontSize: 16, fontWeight: FontWeight.w700)),
+                  Text(info,
+                      style: const TextStyle(
+                          color: AppTheme.textMuted, fontSize: 12)),
+                  const SizedBox(height: 4),
+                  Text(rupiah(m['price']),
+                      style: const TextStyle(
+                          color: AppTheme.accentOrange,
+                          fontWeight: FontWeight.w800)),
+                ],
+              ),
+            ),
+            IconButton.filled(
+              onPressed: tersedia ? () => _tambah(m) : null,
+              icon: const Icon(Icons.add),
+              style:
+                  IconButton.styleFrom(backgroundColor: AppTheme.primaryTeal),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ---------- Tab Keranjang ----------
 
   Widget _cartTab() {
     if (_cart.isEmpty) {
@@ -353,6 +750,10 @@ class _BuyerScreenState extends State<BuyerScreen> {
       children: [
         const Text('Keranjang',
             style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+        const SizedBox(height: 4),
+        Text('Pesanan dari $_cartCanteenName',
+            style: const TextStyle(
+                color: AppTheme.primaryTeal, fontWeight: FontWeight.w700)),
         const SizedBox(height: 12),
         ..._cart.map((c) {
           final stok = toInt(c.menu['stock']);
@@ -421,13 +822,20 @@ class _BuyerScreenState extends State<BuyerScreen> {
             style: const TextStyle(fontWeight: FontWeight.w700),
           ),
         ),
+        if (_estimasi > 0)
+          Padding(
+            padding: const EdgeInsets.only(top: 8, left: 4),
+            child: Text('Estimasi penyiapan \u00B1$_estimasi menit',
+                style:
+                    const TextStyle(color: AppTheme.textMuted, fontSize: 12)),
+          ),
         const SizedBox(height: 12),
         const Text('Metode pembayaran',
             style: TextStyle(fontWeight: FontWeight.w700)),
         const SizedBox(height: 8),
         Wrap(
           spacing: 8,
-          children: ['QRIS', 'Transfer', 'Tunai']
+          children: ['QRIS', 'E-Wallet', 'Mobile Banking']
               .map((m) => ChoiceChip(
                     label: Text(m),
                     selected: _payment == m,
@@ -457,6 +865,8 @@ class _BuyerScreenState extends State<BuyerScreen> {
       ],
     );
   }
+
+  // ---------- Tab Pesanan ----------
 
   Widget _ordersTab() {
     if (_loadingOrders) {
@@ -496,16 +906,20 @@ class _BuyerScreenState extends State<BuyerScreen> {
     return Scaffold(
       body: Column(
         children: [
-          AppHeader(title: 'Halo, $nama', subtitle: 'Mau pesan apa hari ini?'),
+          AppHeader(
+              title: 'Halo, $nama', subtitle: 'Mau makan di kantin mana hari ini?'),
           Expanded(child: tabs[_tab]),
         ],
       ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _tab,
-        onDestinationSelected: (i) => setState(() => _tab = i),
+        onDestinationSelected: (i) => setState(() {
+          if (i == 0 && _tab == 0) _canteenId = null;
+          _tab = i;
+        }),
         destinations: [
           const NavigationDestination(
-              icon: Icon(Icons.restaurant_menu), label: 'Menu'),
+              icon: Icon(Icons.storefront), label: 'Kantin'),
           NavigationDestination(
             icon: Badge(
               label: Text('${_cart.length}'),
