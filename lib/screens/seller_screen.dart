@@ -1,4 +1,4 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 import '../core/format.dart';
 import '../core/theme/app_theme.dart';
 import '../services/api_service.dart';
@@ -297,31 +297,69 @@ class _SellerScreenState extends State<SellerScreen> {
     ]);
   }
 
+  Future<void> _konfirmasiBayar(Map<String, dynamic> o) async {
+    final yakin = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Konfirmasi pembayaran?'),
+        content: const Text(
+            'Pastikan pembayaran dari pembeli sudah kamu terima. Setelah dikonfirmasi, pembeli mendapat nomor antrean dan kode verifikasi.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Belum')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Sudah Diterima')),
+        ],
+      ),
+    );
+    if (yakin != true) return;
+    final r = await ApiService.post('orders/${o['id']}/confirm-payment');
+    if (!mounted) return;
+    _snack(r.message);
+    _loadOrders();
+  }
+
   List<Widget> _aksi(Map<String, dynamic> o) {
+    final batal = OutlinedButton(
+        onPressed: () => _ubahStatus(o, 'Dibatalkan'),
+        child: const Text('Batalkan'));
     switch ('${o['status']}') {
       case 'Menunggu Pembayaran':
         return [
-          OutlinedButton(
-              onPressed: () => _ubahStatus(o, 'Dibatalkan'),
-              child: const Text('Batalkan')),
+          FilledButton(
+              onPressed: () => _konfirmasiBayar(o),
+              child: const Text('Konfirmasi Pembayaran')),
+          batal,
+        ];
+      case 'Dibayar':
+        return [
+          FilledButton(
+              onPressed: () => _ubahStatus(o, 'Diterima'),
+              child: const Text('Terima')),
+          batal,
+        ];
+      case 'Diterima':
+        return [
+          FilledButton(
+              onPressed: () => _ubahStatus(o, 'Diproses'),
+              child: const Text('Proses')),
+          batal,
         ];
       case 'Diproses':
         return [
           FilledButton(
               onPressed: () => _ubahStatus(o, 'Siap Diambil'),
               child: const Text('Siap Diambil')),
-          OutlinedButton(
-              onPressed: () => _ubahStatus(o, 'Dibatalkan'),
-              child: const Text('Batalkan')),
+          batal,
         ];
       case 'Siap Diambil':
         return [
           FilledButton(
               onPressed: () => _selesaikan(o),
-              child: const Text('Selesaikan')),
-          OutlinedButton(
-              onPressed: () => _ubahStatus(o, 'Dibatalkan'),
-              child: const Text('Batalkan')),
+              child: const Text('Sudah Diambil')),
+          batal,
         ];
       default:
         return [];

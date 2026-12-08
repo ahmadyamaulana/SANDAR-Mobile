@@ -406,6 +406,11 @@ class _BuyerScreenState extends State<BuyerScreen> {
             if (batas != null)
               Text('Bayar sebelum ${TimeOfDay.fromDateTime(batas).format(ctx)}'),
             const SizedBox(height: 10),
+            // Konfirmasi pembayaran dilakukan penjual
+            const Text(
+                'Setelah membayar, tunggu penjual mengonfirmasi. Nomor antrean dan kode verifikasi muncul setelah dikonfirmasi.',
+                style: TextStyle(fontWeight: FontWeight.w600)),
+            const SizedBox(height: 8),
             Text('${pay['instruction']}',
                 style: const TextStyle(color: AppTheme.textMuted)),
           ],
@@ -891,7 +896,7 @@ class _BuyerScreenState extends State<BuyerScreen> {
                     _payingId == toInt(o['id']) ? null : () => _bayar(o),
                 child: Text(_payingId == toInt(o['id'])
                     ? 'Memproses...'
-                    : 'Bayar Sekarang'),
+                    : 'Lihat Cara Bayar'),
               ),
           ],
         );
