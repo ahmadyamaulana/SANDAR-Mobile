@@ -1,4 +1,5 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
+import 'admin_screen.dart';
 import 'buyer_screen.dart';
 import 'seller_screen.dart';
 
@@ -8,10 +9,13 @@ class HomeScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final role = '${user?['role'] ?? 'buyer'}';
-    if (role == 'seller' || role == 'admin') {
-      return SellerScreen(user: user);
+    switch ('${user?['role'] ?? 'buyer'}') {
+      case 'admin':
+        return AdminScreen(user: user);
+      case 'seller':
+        return SellerScreen(user: user);
+      default:
+        return BuyerScreen(user: user);
     }
-    return BuyerScreen(user: user);
   }
 }
