@@ -75,8 +75,11 @@ class ApiService {
         if (first is List && first.isNotEmpty) msg = first.first.toString();
       }
       return ApiResult(false, msg, null, data);
-    } catch (e) {
-      return ApiResult(false, 'Tidak bisa terhubung ke server');
+    } catch (e, stackTrace) {
+        print('API ERROR: $e');
+        print('STACK TRACE: $stackTrace');
+
+        return ApiResult(false, 'Error API: $e');
     }
   }
 
