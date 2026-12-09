@@ -1,9 +1,20 @@
 import 'package:flutter/material.dart';
+
 import '../core/format.dart';
 import '../core/theme/app_theme.dart';
 import '../services/api_service.dart';
 import '../widgets/app_header.dart';
 import '../widgets/order_card.dart';
+
+// Satu baris input add-on di dialog menu
+class _AddonRow {
+  final int? id; // null = add-on baru
+  final TextEditingController nama;
+  final TextEditingController harga;
+  _AddonRow({this.id, String nama = '', String harga = ''})
+    : nama = TextEditingController(text: nama),
+      harga = TextEditingController(text: harga);
+}
 
 class SellerScreen extends StatefulWidget {
   final Map<String, dynamic>? user;
@@ -71,9 +82,19 @@ class _SellerScreenState extends State<SellerScreen> {
   Future<Map<String, dynamic>?> _formMenu({Map<String, dynamic>? menu}) {
     final nama = TextEditingController(text: menu?['name']?.toString() ?? '');
     final harga = TextEditingController(
-        text: menu == null ? '' : '${toInt(menu['price'])}');
+      text: menu == null ? '' : '${toInt(menu['price'])}',
+    );
     final stok = TextEditingController(
-        text: menu == null ? '' : '${toInt(menu['stock'])}');
+      text: menu == null ? '' : '${toInt(menu['stock'])}',
+    );
+    final addonRows = <_AddonRow>[
+      for (final a in asMapList(menu?['addons']))
+        _AddonRow(
+          id: toInt(a['id']),
+          nama: '${a['name']}',
+          harga: '${toInt(a['price'])}',
+        ),
+    ];
     String? err;
 
     return showDialog<Map<String, dynamic>>(
@@ -86,32 +107,88 @@ class _SellerScreenState extends State<SellerScreen> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 TextField(
-                    controller: nama,
-                    decoration: const InputDecoration(hintText: 'Nama menu')),
+                  controller: nama,
+                  decoration: const InputDecoration(hintText: 'Nama menu'),
+                ),
                 const SizedBox(height: 10),
                 TextField(
-                    controller: harga,
-                    keyboardType: TextInputType.number,
-                    decoration:
-                        const InputDecoration(hintText: 'Harga (Rp)')),
+                  controller: harga,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(hintText: 'Harga (Rp)'),
+                ),
                 const SizedBox(height: 10),
                 TextField(
-                    controller: stok,
-                    keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(hintText: 'Stok')),
+                  controller: stok,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(hintText: 'Stok'),
+                ),
+                const SizedBox(height: 18),
+                const Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    'Add-on (opsional)',
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                ...addonRows.map(
+                  (row) => Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          flex: 3,
+                          child: TextField(
+                            controller: row.nama,
+                            decoration: const InputDecoration(hintText: 'Nama'),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          flex: 2,
+                          child: TextField(
+                            controller: row.harga,
+                            keyboardType: TextInputType.number,
+                            decoration: const InputDecoration(
+                              hintText: 'Harga',
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          onPressed: () => setS(() => addonRows.remove(row)),
+                          icon: const Icon(
+                            Icons.close,
+                            color: Color(0xFFDC2626),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    onPressed: () => setS(() => addonRows.add(_AddonRow())),
+                    icon: const Icon(Icons.add),
+                    label: const Text('Tambah Add-on'),
+                  ),
+                ),
                 if (err != null)
                   Padding(
                     padding: const EdgeInsets.only(top: 10),
-                    child: Text(err!,
-                        style: const TextStyle(color: Color(0xFFDC2626))),
+                    child: Text(
+                      err!,
+                      style: const TextStyle(color: Color(0xFFDC2626)),
+                    ),
                   ),
               ],
             ),
           ),
           actions: [
             TextButton(
-                onPressed: () => Navigator.pop(ctx),
-                child: const Text('Batal')),
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Batal'),
+            ),
             FilledButton(
               onPressed: () {
                 final n = nama.text.trim();
@@ -121,7 +198,31 @@ class _SellerScreenState extends State<SellerScreen> {
                   setS(() => err = 'Isi nama, harga, dan stok dengan benar.');
                   return;
                 }
-                Navigator.pop(ctx, {'name': n, 'price': h, 'stock': s});
+
+                final addons = <Map<String, dynamic>>[];
+                for (final row in addonRows) {
+                  final an = row.nama.text.trim();
+                  final ah = row.harga.text.trim();
+                  if (an.isEmpty && ah.isEmpty)
+                    continue; // baris kosong diabaikan
+                  final p = int.tryParse(ah);
+                  if (an.isEmpty || p == null || p < 0) {
+                    setS(() => err = 'Isi nama dan harga add-on dengan benar.');
+                    return;
+                  }
+                  addons.add({
+                    if (row.id != null) 'id': row.id,
+                    'name': an,
+                    'price': p,
+                  });
+                }
+
+                Navigator.pop(ctx, {
+                  'name': n,
+                  'price': h,
+                  'stock': s,
+                  'addons': addons,
+                });
               },
               child: const Text('Simpan'),
             ),
@@ -164,11 +265,13 @@ class _SellerScreenState extends State<SellerScreen> {
         content: Text('${m['name']} akan dihapus permanen.'),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Batal')),
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Batal'),
+          ),
           FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('Hapus')),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Hapus'),
+          ),
         ],
       ),
     );
@@ -179,8 +282,11 @@ class _SellerScreenState extends State<SellerScreen> {
     if (r.ok) _loadMenus();
   }
 
-  Future<void> _ubahStatus(Map<String, dynamic> o, String status,
-      {String? code}) async {
+  Future<void> _ubahStatus(
+    Map<String, dynamic> o,
+    String status, {
+    String? code,
+  }) async {
     final r = await ApiService.patch('orders/${o['id']}/status', {
       'status': status,
       if (code != null && code.isNotEmpty) 'verification_code': code,
@@ -211,11 +317,13 @@ class _SellerScreenState extends State<SellerScreen> {
         ),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Batal')),
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Batal'),
+          ),
           FilledButton(
-              onPressed: () => Navigator.pop(ctx, c.text.trim()),
-              child: const Text('Selesaikan')),
+            onPressed: () => Navigator.pop(ctx, c.text.trim()),
+            child: const Text('Selesaikan'),
+          ),
         ],
       ),
     );
@@ -240,8 +348,10 @@ class _SellerScreenState extends State<SellerScreen> {
     }
     return _scroll(_loadMenus, [
       if (_errMenus != null) Text(_errMenus!),
-      const Text('Menu Saya',
-          style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+      const Text(
+        'Menu Saya',
+        style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+      ),
       const SizedBox(height: 12),
       if (_menus.isEmpty && _errMenus == null)
         const Text('Belum ada menu. Tekan tombol Tambah Menu.'),
@@ -260,36 +370,64 @@ class _SellerScreenState extends State<SellerScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('${m['name']}',
-                        style: const TextStyle(
-                            fontSize: 16, fontWeight: FontWeight.w700)),
-                    Text('Stok ${toInt(m['stock'])}',
-                        style: const TextStyle(
-                            color: AppTheme.textMuted, fontSize: 12)),
-                    Text(rupiah(m['price']),
-                        style: const TextStyle(
-                            color: AppTheme.accentOrange,
-                            fontWeight: FontWeight.w800)),
+                    Text(
+                      '${m['name']}',
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    Text(
+                      'Stok ${toInt(m['stock'])}',
+                      style: const TextStyle(
+                        color: AppTheme.textMuted,
+                        fontSize: 12,
+                      ),
+                    ),
+                    Text(
+                      rupiah(m['price']),
+                      style: const TextStyle(
+                        color: AppTheme.accentOrange,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    if (asMapList(m['addons']).isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 2),
+                        child: Text(
+                          'Add-on: ${asMapList(m['addons']).map((a) => a['name']).join(', ')}',
+                          style: const TextStyle(
+                            color: AppTheme.textMuted,
+                            fontSize: 12,
+                          ),
+                        ),
+                      ),
                   ],
                 ),
               ),
               Column(
                 children: [
-                  Switch(
-                      value: tersedia,
-                      onChanged: (v) => _toggleMenu(m, v)),
-                  Text(tersedia ? 'Tersedia' : 'Habis',
-                      style: const TextStyle(
-                          fontSize: 11, color: AppTheme.textMuted)),
+                  Switch(value: tersedia, onChanged: (v) => _toggleMenu(m, v)),
+                  Text(
+                    tersedia ? 'Tersedia' : 'Habis',
+                    style: const TextStyle(
+                      fontSize: 11,
+                      color: AppTheme.textMuted,
+                    ),
+                  ),
                 ],
               ),
               IconButton(
-                  onPressed: () => _ubahMenu(m),
-                  icon: const Icon(Icons.edit_outlined)),
+                onPressed: () => _ubahMenu(m),
+                icon: const Icon(Icons.edit_outlined),
+              ),
               IconButton(
-                  onPressed: () => _hapusMenu(m),
-                  icon: const Icon(Icons.delete_outline,
-                      color: Color(0xFFDC2626))),
+                onPressed: () => _hapusMenu(m),
+                icon: const Icon(
+                  Icons.delete_outline,
+                  color: Color(0xFFDC2626),
+                ),
+              ),
             ],
           ),
         );
@@ -303,14 +441,17 @@ class _SellerScreenState extends State<SellerScreen> {
       builder: (ctx) => AlertDialog(
         title: const Text('Konfirmasi pembayaran?'),
         content: const Text(
-            'Pastikan pembayaran dari pembeli sudah kamu terima. Setelah dikonfirmasi, pembeli mendapat nomor antrean dan kode verifikasi.'),
+          'Pastikan pembayaran dari pembeli sudah kamu terima. Setelah dikonfirmasi, pembeli mendapat nomor antrean dan kode verifikasi.',
+        ),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Belum')),
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Belum'),
+          ),
           FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('Sudah Diterima')),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Sudah Diterima'),
+          ),
         ],
       ),
     );
@@ -323,42 +464,48 @@ class _SellerScreenState extends State<SellerScreen> {
 
   List<Widget> _aksi(Map<String, dynamic> o) {
     final batal = OutlinedButton(
-        onPressed: () => _ubahStatus(o, 'Dibatalkan'),
-        child: const Text('Batalkan'));
+      onPressed: () => _ubahStatus(o, 'Dibatalkan'),
+      child: const Text('Batalkan'),
+    );
     switch ('${o['status']}') {
       case 'Menunggu Pembayaran':
         return [
           FilledButton(
-              onPressed: () => _konfirmasiBayar(o),
-              child: const Text('Konfirmasi Pembayaran')),
+            onPressed: () => _konfirmasiBayar(o),
+            child: const Text('Konfirmasi Pembayaran'),
+          ),
           batal,
         ];
       case 'Dibayar':
         return [
           FilledButton(
-              onPressed: () => _ubahStatus(o, 'Diterima'),
-              child: const Text('Terima')),
+            onPressed: () => _ubahStatus(o, 'Diterima'),
+            child: const Text('Terima'),
+          ),
           batal,
         ];
       case 'Diterima':
         return [
           FilledButton(
-              onPressed: () => _ubahStatus(o, 'Diproses'),
-              child: const Text('Proses')),
+            onPressed: () => _ubahStatus(o, 'Diproses'),
+            child: const Text('Proses'),
+          ),
           batal,
         ];
       case 'Diproses':
         return [
           FilledButton(
-              onPressed: () => _ubahStatus(o, 'Siap Diambil'),
-              child: const Text('Siap Diambil')),
+            onPressed: () => _ubahStatus(o, 'Siap Diambil'),
+            child: const Text('Siap Diambil'),
+          ),
           batal,
         ];
       case 'Siap Diambil':
         return [
           FilledButton(
-              onPressed: () => _selesaikan(o),
-              child: const Text('Sudah Diambil')),
+            onPressed: () => _selesaikan(o),
+            child: const Text('Sudah Diambil'),
+          ),
           batal,
         ];
       default:
@@ -372,16 +519,20 @@ class _SellerScreenState extends State<SellerScreen> {
     }
     return _scroll(_loadOrders, [
       if (_errOrders != null) Text(_errOrders!),
-      const Text('Pesanan Masuk',
-          style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+      const Text(
+        'Pesanan Masuk',
+        style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+      ),
       const SizedBox(height: 12),
       if (_orders.isEmpty && _errOrders == null)
         const Text('Belum ada pesanan masuk.'),
-      ..._orders.map((o) => OrderCard(
-            order: o,
-            buyer: o['user'] is Map ? '${o['user']['name']}' : null,
-            actions: _aksi(o),
-          )),
+      ..._orders.map(
+        (o) => OrderCard(
+          order: o,
+          buyer: o['user'] is Map ? '${o['user']['name']}' : null,
+          actions: _aksi(o),
+        ),
+      ),
     ]);
   }
 
@@ -410,9 +561,13 @@ class _SellerScreenState extends State<SellerScreen> {
         onDestinationSelected: (i) => setState(() => _tab = i),
         destinations: const [
           NavigationDestination(
-              icon: Icon(Icons.restaurant_menu), label: 'Menu Saya'),
+            icon: Icon(Icons.restaurant_menu),
+            label: 'Menu Saya',
+          ),
           NavigationDestination(
-              icon: Icon(Icons.receipt_long), label: 'Pesanan Masuk'),
+            icon: Icon(Icons.receipt_long),
+            label: 'Pesanan Masuk',
+          ),
         ],
       ),
     );

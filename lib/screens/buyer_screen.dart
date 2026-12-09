@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
 import '../core/format.dart';
 import '../core/theme/app_theme.dart';
 import '../services/api_service.dart';
@@ -51,7 +53,6 @@ class BuyerScreen extends StatefulWidget {
 class _BuyerScreenState extends State<BuyerScreen> {
   int _tab = 0;
   List<Map<String, dynamic>> _menus = [];
-  List<Map<String, dynamic>> _addons = [];
   List<Map<String, dynamic>> _orders = [];
   final List<CartItem> _cart = [];
   bool _loadingMenus = true;
@@ -114,12 +115,13 @@ class _BuyerScreenState extends State<BuyerScreen> {
     final r = await ApiService.get('menus');
     if (!mounted) return;
     if (r.ok) {
-      await prefs.setString('cache_menus',
-          jsonEncode({'menus': r.data['menus'], 'addons': r.data['addons']}));
+      await prefs.setString(
+        'cache_menus',
+        jsonEncode({'menus': r.data['menus']}),
+      );
       setState(() {
         _loadingMenus = false;
         _menus = asMapList(r.data['menus']);
-        _addons = asMapList(r.data['addons']);
         _errMenus = null;
         _fromCache = false;
       });
@@ -131,7 +133,6 @@ class _BuyerScreenState extends State<BuyerScreen> {
       if (raw != null) {
         final d = jsonDecode(raw) as Map<String, dynamic>;
         _menus = asMapList(d['menus']);
-        _addons = asMapList(d['addons']);
         _fromCache = true;
         _errMenus = null;
       } else {
@@ -176,9 +177,9 @@ class _BuyerScreenState extends State<BuyerScreen> {
       final oa = _jumlahTersedia(a) > 0 ? 0 : 1;
       final ob = _jumlahTersedia(b) > 0 ? 0 : 1;
       if (oa != ob) return oa.compareTo(ob);
-      return '${a['name']}'
-          .toLowerCase()
-          .compareTo('${b['name']}'.toLowerCase());
+      return '${a['name']}'.toLowerCase().compareTo(
+        '${b['name']}'.toLowerCase(),
+      );
     });
     return list;
   }
@@ -209,14 +210,17 @@ class _BuyerScreenState extends State<BuyerScreen> {
         builder: (ctx) => AlertDialog(
           title: const Text('Ganti kantin?'),
           content: Text(
-              'Keranjangmu berisi pesanan dari $_cartCanteenName. Satu pesanan hanya untuk satu kantin. Kosongkan keranjang dan pesan dari kantin ini?'),
+            'Keranjangmu berisi pesanan dari $_cartCanteenName. Satu pesanan hanya untuk satu kantin. Kosongkan keranjang dan pesan dari kantin ini?',
+          ),
           actions: [
             TextButton(
-                onPressed: () => Navigator.pop(ctx, false),
-                child: const Text('Batal')),
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Batal'),
+            ),
             FilledButton(
-                onPressed: () => Navigator.pop(ctx, true),
-                child: const Text('Kosongkan')),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Kosongkan'),
+            ),
           ],
         ),
       );
@@ -224,6 +228,8 @@ class _BuyerScreenState extends State<BuyerScreen> {
       setState(() => _cart.clear());
     }
 
+    // Add-on milik menu ini (diisi penjual)
+    final menuAddons = asMapList(menu['addons']);
     final chosen = <int>{};
     int qty = 1;
     final stok = toInt(menu['stock']);
@@ -233,80 +239,103 @@ class _BuyerScreenState extends State<BuyerScreen> {
       isScrollControlled: true,
       backgroundColor: Colors.white,
       shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
-      builder: (ctx) => StatefulBuilder(builder: (ctx, setS) {
-        final addonTotal = _addons
-            .where((a) => chosen.contains(toInt(a['id'])))
-            .fold<int>(0, (s, a) => s + toInt(a['price']));
-        final total = (toInt(menu['price']) + addonTotal) * qty;
-        return SingleChildScrollView(
-          padding: EdgeInsets.fromLTRB(
-              20, 20, 20, 20 + MediaQuery.of(ctx).viewInsets.bottom),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('${menu['name']}',
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) {
+          final addonTotal = menuAddons
+              .where((a) => chosen.contains(toInt(a['id'])))
+              .fold<int>(0, (s, a) => s + toInt(a['price']));
+          final total = (toInt(menu['price']) + addonTotal) * qty;
+          return SingleChildScrollView(
+            padding: EdgeInsets.fromLTRB(
+              20,
+              20,
+              20,
+              20 + MediaQuery.of(ctx).viewInsets.bottom,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '${menu['name']}',
                   style: const TextStyle(
-                      fontSize: 20, fontWeight: FontWeight.w800)),
-              Text(rupiah(menu['price']),
+                    fontSize: 20,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                Text(
+                  rupiah(menu['price']),
                   style: const TextStyle(
-                      color: AppTheme.accentOrange,
-                      fontWeight: FontWeight.w700)),
-              if (_addons.isNotEmpty) ...[
-                const SizedBox(height: 16),
-                const Text('Add-on',
-                    style: TextStyle(fontWeight: FontWeight.w700)),
-                ..._addons.map((a) {
-                  final id = toInt(a['id']);
-                  return CheckboxListTile(
-                    contentPadding: EdgeInsets.zero,
-                    value: chosen.contains(id),
-                    onChanged: (v) => setS(() {
-                      if (v == true) {
-                        chosen.add(id);
-                      } else {
-                        chosen.remove(id);
-                      }
-                    }),
-                    title: Text('${a['name']}'),
-                    subtitle: Text('+ ${rupiah(a['price'])}'),
-                  );
-                }),
-              ],
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  const Text('Jumlah',
-                      style: TextStyle(fontWeight: FontWeight.w700)),
-                  const Spacer(),
-                  IconButton(
-                    onPressed: qty > 1 ? () => setS(() => qty--) : null,
-                    icon: const Icon(Icons.remove_circle_outline),
+                    color: AppTheme.accentOrange,
+                    fontWeight: FontWeight.w700,
                   ),
-                  Text('$qty',
-                      style: const TextStyle(
-                          fontSize: 16, fontWeight: FontWeight.w700)),
-                  IconButton(
-                    onPressed: qty < stok ? () => setS(() => qty++) : null,
-                    icon: const Icon(Icons.add_circle_outline),
+                ),
+                if (menuAddons.isNotEmpty) ...[
+                  const SizedBox(height: 16),
+                  const Text(
+                    'Add-on',
+                    style: TextStyle(fontWeight: FontWeight.w700),
                   ),
+                  ...menuAddons.map((a) {
+                    final id = toInt(a['id']);
+                    return CheckboxListTile(
+                      contentPadding: EdgeInsets.zero,
+                      value: chosen.contains(id),
+                      onChanged: (v) => setS(() {
+                        if (v == true) {
+                          chosen.add(id);
+                        } else {
+                          chosen.remove(id);
+                        }
+                      }),
+                      title: Text('${a['name']}'),
+                      subtitle: Text('+ ${rupiah(a['price'])}'),
+                    );
+                  }),
                 ],
-              ),
-              const SizedBox(height: 12),
-              ElevatedButton(
-                onPressed: () => Navigator.pop(ctx, true),
-                child: Text('Tambah ke Keranjang  \u2022  ${rupiah(total)}'),
-              ),
-            ],
-          ),
-        );
-      }),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    const Text(
+                      'Jumlah',
+                      style: TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                    const Spacer(),
+                    IconButton(
+                      onPressed: qty > 1 ? () => setS(() => qty--) : null,
+                      icon: const Icon(Icons.remove_circle_outline),
+                    ),
+                    Text(
+                      '$qty',
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    IconButton(
+                      onPressed: qty < stok ? () => setS(() => qty++) : null,
+                      icon: const Icon(Icons.add_circle_outline),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                ElevatedButton(
+                  onPressed: () => Navigator.pop(ctx, true),
+                  child: Text('Tambah ke Keranjang  \u2022  ${rupiah(total)}'),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
     );
 
     if (ok != true) return;
-    final addons =
-        _addons.where((a) => chosen.contains(toInt(a['id']))).toList();
+    final addons = menuAddons
+        .where((a) => chosen.contains(toInt(a['id'])))
+        .toList();
     final item = CartItem(menu, addons, qty);
     setState(() {
       final sama = _cart.where((c) => c.key == item.key);
@@ -323,9 +352,9 @@ class _BuyerScreenState extends State<BuyerScreen> {
   int get _total => _cart.fold<int>(0, (s, c) => s + c.subtotal);
 
   int get _estimasi => _cart.fold<int>(0, (m, c) {
-        final p = toInt(c.menu['prep_minutes']);
-        return p > m ? p : m;
-      });
+    final p = toInt(c.menu['prep_minutes']);
+    return p > m ? p : m;
+  });
 
   Future<void> _pilihJam() async {
     final t = await showTimePicker(
@@ -349,11 +378,13 @@ class _BuyerScreenState extends State<BuyerScreen> {
       'pickup_time': jam,
       'payment_method': _payment,
       'items': _cart
-          .map((c) => {
-                'menu_id': toInt(c.menu['id']),
-                'quantity': c.qty,
-                'addon_ids': c.addons.map((a) => toInt(a['id'])).toList(),
-              })
+          .map(
+            (c) => {
+              'menu_id': toInt(c.menu['id']),
+              'quantity': c.qty,
+              'addon_ids': c.addons.map((a) => toInt(a['id'])).toList(),
+            },
+          )
           .toList(),
     });
     if (!mounted) return;
@@ -400,29 +431,38 @@ class _BuyerScreenState extends State<BuyerScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text('Metode: ${pay['method']}'),
-            Text('Total: ${rupiah(pay['amount'])}',
-                style: const TextStyle(fontWeight: FontWeight.w700)),
+            Text(
+              'Total: ${rupiah(pay['amount'])}',
+              style: const TextStyle(fontWeight: FontWeight.w700),
+            ),
             Text('Referensi: ${pay['reference']}'),
             if (batas != null)
-              Text('Bayar sebelum ${TimeOfDay.fromDateTime(batas).format(ctx)}'),
+              Text(
+                'Bayar sebelum ${TimeOfDay.fromDateTime(batas).format(ctx)}',
+              ),
             const SizedBox(height: 10),
             // Konfirmasi pembayaran dilakukan penjual
             const Text(
-                'Setelah membayar, tunggu penjual mengonfirmasi. Nomor antrean dan kode verifikasi muncul setelah dikonfirmasi.',
-                style: TextStyle(fontWeight: FontWeight.w600)),
+              'Setelah membayar, tunggu penjual mengonfirmasi. Nomor antrean dan kode verifikasi muncul setelah dikonfirmasi.',
+              style: TextStyle(fontWeight: FontWeight.w600),
+            ),
             const SizedBox(height: 8),
-            Text('${pay['instruction']}',
-                style: const TextStyle(color: AppTheme.textMuted)),
+            Text(
+              '${pay['instruction']}',
+              style: const TextStyle(color: AppTheme.textMuted),
+            ),
           ],
         ),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Nanti')),
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Nanti'),
+          ),
           if (simulasi)
             FilledButton(
-                onPressed: () => Navigator.pop(ctx, true),
-                child: const Text('Simulasikan Bayar')),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Simulasikan Bayar'),
+            ),
         ],
       ),
     );
@@ -449,10 +489,13 @@ class _BuyerScreenState extends State<BuyerScreen> {
       builder: (ctx) => AlertDialog(
         title: const Text('Pembayaran berhasil'),
         content: Text(
-            'Nomor antrean: $antrean\nKode verifikasi: $code\n\nTunjukkan kode ini ke penjual saat mengambil pesanan.'),
+          'Nomor antrean: $antrean\nKode verifikasi: $code\n\nTunjukkan kode ini ke penjual saat mengambil pesanan.',
+        ),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(ctx), child: const Text('OK')),
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('OK'),
+          ),
         ],
       ),
     );
@@ -470,20 +513,21 @@ class _BuyerScreenState extends State<BuyerScreen> {
   }
 
   BoxDecoration get _kartu => BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(18),
-        boxShadow: [
-          BoxShadow(
-              color: AppTheme.primaryTeal.withValues(alpha: 0.08),
-              blurRadius: 14,
-              offset: const Offset(0, 4)),
-        ],
-      );
+    color: Colors.white,
+    borderRadius: BorderRadius.circular(18),
+    boxShadow: [
+      BoxShadow(
+        color: AppTheme.primaryTeal.withValues(alpha: 0.08),
+        blurRadius: 14,
+        offset: const Offset(0, 4),
+      ),
+    ],
+  );
 
   Widget _ikon(IconData icon) => Container(
-        color: AppTheme.lightTeal,
-        child: Icon(icon, color: AppTheme.primaryTeal),
-      );
+    color: AppTheme.lightTeal,
+    child: Icon(icon, color: AppTheme.primaryTeal),
+  );
 
   Widget _foto(String url, double ukuran, IconData icon) {
     return ClipRRect(
@@ -493,9 +537,11 @@ class _BuyerScreenState extends State<BuyerScreen> {
         height: ukuran,
         child: url.isEmpty
             ? _ikon(icon)
-            : Image.network(url,
+            : Image.network(
+                url,
                 fit: BoxFit.cover,
-                errorBuilder: (context, error, stackTrace) => _ikon(icon)),
+                errorBuilder: (context, error, stackTrace) => _ikon(icon),
+              ),
       ),
     );
   }
@@ -520,13 +566,17 @@ class _BuyerScreenState extends State<BuyerScreen> {
           ),
           child: const Row(
             children: [
-              Icon(Icons.wifi_off_rounded,
-                  size: 18, color: AppTheme.accentOrange),
+              Icon(
+                Icons.wifi_off_rounded,
+                size: 18,
+                color: AppTheme.accentOrange,
+              ),
               SizedBox(width: 10),
               Expanded(
                 child: Text(
-                    'Tidak bisa terhubung ke server. Menampilkan data terakhir yang tersimpan.',
-                    style: TextStyle(fontSize: 12.5)),
+                  'Tidak bisa terhubung ke server. Menampilkan data terakhir yang tersimpan.',
+                  style: TextStyle(fontSize: 12.5),
+                ),
               ),
             ],
           ),
@@ -546,11 +596,15 @@ class _BuyerScreenState extends State<BuyerScreen> {
                 .any((m) => '${m['name']}'.toLowerCase().contains(q));
           }).toList();
     return [
-      const Text('Pilih Kantin',
-          style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+      const Text(
+        'Pilih Kantin',
+        style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+      ),
       const SizedBox(height: 4),
-      const Text('Pilih kantin dulu, lalu pilih menunya.',
-          style: TextStyle(color: AppTheme.textMuted, fontSize: 13)),
+      const Text(
+        'Pilih kantin dulu, lalu pilih menunya.',
+        style: TextStyle(color: AppTheme.textMuted, fontSize: 13),
+      ),
       const SizedBox(height: 12),
       TextField(
         controller: _cariCtl,
@@ -571,9 +625,11 @@ class _BuyerScreenState extends State<BuyerScreen> {
       ),
       const SizedBox(height: 12),
       if (list.isEmpty)
-        Text(_menus.isEmpty && _errMenus == null
-            ? 'Belum ada kantin yang buka.'
-            : 'Tidak ada kantin atau menu yang cocok.'),
+        Text(
+          _menus.isEmpty && _errMenus == null
+              ? 'Belum ada kantin yang buka.'
+              : 'Tidak ada kantin atau menu yang cocok.',
+        ),
       ...list.map(_kartuKantin),
     ];
   }
@@ -587,15 +643,17 @@ class _BuyerScreenState extends State<BuyerScreen> {
     final siap = menus.where(_tersedia).toList();
     final cepat = siap.isEmpty
         ? 0
-        : siap.map((m) => toInt(m['prep_minutes'])).reduce((a, b) => a < b ? a : b);
+        : siap
+              .map((m) => toInt(m['prep_minutes']))
+              .reduce((a, b) => a < b ? a : b);
     final q = _cari.trim().toLowerCase();
     final cocok = (q.isEmpty || '${c['name']}'.toLowerCase().contains(q))
         ? <String>[]
         : menus
-            .where((m) => '${m['name']}'.toLowerCase().contains(q))
-            .map((m) => '${m['name']}')
-            .take(2)
-            .toList();
+              .where((m) => '${m['name']}'.toLowerCase().contains(q))
+              .map((m) => '${m['name']}')
+              .take(2)
+              .toList();
     final info = buka > 0
         ? '$buka menu tersedia${cepat > 0 ? '  \u2022  mulai \u00B1$cepat mnt' : ''}'
         : 'Semua menu sedang habis';
@@ -620,19 +678,30 @@ class _BuyerScreenState extends State<BuyerScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('${c['name']}',
-                        style: const TextStyle(
-                            fontSize: 16, fontWeight: FontWeight.w800)),
+                    Text(
+                      '${c['name']}',
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
                     const SizedBox(height: 2),
-                    Text(info,
-                        style: const TextStyle(
-                            color: AppTheme.textMuted, fontSize: 12)),
+                    Text(
+                      info,
+                      style: const TextStyle(
+                        color: AppTheme.textMuted,
+                        fontSize: 12,
+                      ),
+                    ),
                     if (cocok.isNotEmpty)
-                      Text('Ada: ${cocok.join(', ')}',
-                          style: const TextStyle(
-                              color: AppTheme.primaryTeal,
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600)),
+                      Text(
+                        'Ada: ${cocok.join(', ')}',
+                        style: const TextStyle(
+                          color: AppTheme.primaryTeal,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
                   ],
                 ),
               ),
@@ -650,9 +719,9 @@ class _BuyerScreenState extends State<BuyerScreen> {
       final oa = _tersedia(a) ? 0 : 1;
       final ob = _tersedia(b) ? 0 : 1;
       if (oa != ob) return oa.compareTo(ob);
-      return '${a['name']}'
-          .toLowerCase()
-          .compareTo('${b['name']}'.toLowerCase());
+      return '${a['name']}'.toLowerCase().compareTo(
+        '${b['name']}'.toLowerCase(),
+      );
     });
     final kantinKeranjang = _cartCanteenId;
     final beda = kantinKeranjang != null && kantinKeranjang != toInt(c['id']);
@@ -668,12 +737,20 @@ class _BuyerScreenState extends State<BuyerScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('${c['name']}',
-                    style: const TextStyle(
-                        fontSize: 18, fontWeight: FontWeight.w800)),
-                Text('${_jumlahTersedia(c)} dari ${menus.length} menu tersedia',
-                    style: const TextStyle(
-                        color: AppTheme.textMuted, fontSize: 12)),
+                Text(
+                  '${c['name']}',
+                  style: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                Text(
+                  '${_jumlahTersedia(c)} dari ${menus.length} menu tersedia',
+                  style: const TextStyle(
+                    color: AppTheme.textMuted,
+                    fontSize: 12,
+                  ),
+                ),
               ],
             ),
           ),
@@ -690,8 +767,9 @@ class _BuyerScreenState extends State<BuyerScreen> {
             border: Border.all(color: const Color(0xFFFED7AA)),
           ),
           child: Text(
-              'Keranjangmu berisi pesanan dari $_cartCanteenName. Menambah menu dari kantin ini akan mengosongkannya.',
-              style: const TextStyle(fontSize: 12.5)),
+            'Keranjangmu berisi pesanan dari $_cartCanteenName. Menambah menu dari kantin ini akan mengosongkannya.',
+            style: const TextStyle(fontSize: 12.5),
+          ),
         ),
       ...menus.map(_kartuMenu),
     ];
@@ -718,25 +796,37 @@ class _BuyerScreenState extends State<BuyerScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('${m['name']}',
-                      style: const TextStyle(
-                          fontSize: 16, fontWeight: FontWeight.w700)),
-                  Text(info,
-                      style: const TextStyle(
-                          color: AppTheme.textMuted, fontSize: 12)),
+                  Text(
+                    '${m['name']}',
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  Text(
+                    info,
+                    style: const TextStyle(
+                      color: AppTheme.textMuted,
+                      fontSize: 12,
+                    ),
+                  ),
                   const SizedBox(height: 4),
-                  Text(rupiah(m['price']),
-                      style: const TextStyle(
-                          color: AppTheme.accentOrange,
-                          fontWeight: FontWeight.w800)),
+                  Text(
+                    rupiah(m['price']),
+                    style: const TextStyle(
+                      color: AppTheme.accentOrange,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
                 ],
               ),
             ),
             IconButton.filled(
               onPressed: tersedia ? () => _tambah(m) : null,
               icon: const Icon(Icons.add),
-              style:
-                  IconButton.styleFrom(backgroundColor: AppTheme.primaryTeal),
+              style: IconButton.styleFrom(
+                backgroundColor: AppTheme.primaryTeal,
+              ),
             ),
           ],
         ),
@@ -753,12 +843,18 @@ class _BuyerScreenState extends State<BuyerScreen> {
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 20, 20, 24),
       children: [
-        const Text('Keranjang',
-            style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+        const Text(
+          'Keranjang',
+          style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+        ),
         const SizedBox(height: 4),
-        Text('Pesanan dari $_cartCanteenName',
-            style: const TextStyle(
-                color: AppTheme.primaryTeal, fontWeight: FontWeight.w700)),
+        Text(
+          'Pesanan dari $_cartCanteenName',
+          style: const TextStyle(
+            color: AppTheme.primaryTeal,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
         const SizedBox(height: 12),
         ..._cart.map((c) {
           final stok = toInt(c.menu['stock']);
@@ -775,18 +871,29 @@ class _BuyerScreenState extends State<BuyerScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text('${c.menu['name']}',
-                          style: const TextStyle(
-                              fontWeight: FontWeight.w700, fontSize: 15)),
+                      Text(
+                        '${c.menu['name']}',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 15,
+                        ),
+                      ),
                       if (c.addons.isNotEmpty)
-                        Text('+ ${c.addons.map((a) => a['name']).join(', ')}',
-                            style: const TextStyle(
-                                color: AppTheme.textMuted, fontSize: 12)),
-                      const SizedBox(height: 4),
-                      Text(rupiah(c.subtotal),
+                        Text(
+                          '+ ${c.addons.map((a) => a['name']).join(', ')}',
                           style: const TextStyle(
-                              color: AppTheme.accentOrange,
-                              fontWeight: FontWeight.w800)),
+                            color: AppTheme.textMuted,
+                            fontSize: 12,
+                          ),
+                        ),
+                      const SizedBox(height: 4),
+                      Text(
+                        rupiah(c.subtotal),
+                        style: const TextStyle(
+                          color: AppTheme.accentOrange,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
                     ],
                   ),
                 ),
@@ -798,16 +905,23 @@ class _BuyerScreenState extends State<BuyerScreen> {
                       _cart.remove(c);
                     }
                   }),
-                  icon: Icon(c.qty > 1
-                      ? Icons.remove_circle_outline
-                      : Icons.delete_outline),
+                  icon: Icon(
+                    c.qty > 1
+                        ? Icons.remove_circle_outline
+                        : Icons.delete_outline,
+                  ),
                 ),
-                Text('${c.qty}',
-                    style: const TextStyle(
-                        fontSize: 16, fontWeight: FontWeight.w700)),
+                Text(
+                  '${c.qty}',
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
                 IconButton(
-                  onPressed:
-                      c.qty < stok ? () => setState(() => c.qty++) : null,
+                  onPressed: c.qty < stok
+                      ? () => setState(() => c.qty++)
+                      : null,
                   icon: const Icon(Icons.add_circle_outline),
                 ),
               ],
@@ -818,8 +932,9 @@ class _BuyerScreenState extends State<BuyerScreen> {
         ListTile(
           onTap: _pilihJam,
           tileColor: Colors.white,
-          shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+          ),
           leading: const Icon(Icons.schedule, color: AppTheme.primaryTeal),
           title: const Text('Jam pengambilan'),
           trailing: Text(
@@ -830,36 +945,46 @@ class _BuyerScreenState extends State<BuyerScreen> {
         if (_estimasi > 0)
           Padding(
             padding: const EdgeInsets.only(top: 8, left: 4),
-            child: Text('Estimasi penyiapan \u00B1$_estimasi menit',
-                style:
-                    const TextStyle(color: AppTheme.textMuted, fontSize: 12)),
+            child: Text(
+              'Estimasi penyiapan \u00B1$_estimasi menit',
+              style: const TextStyle(color: AppTheme.textMuted, fontSize: 12),
+            ),
           ),
         const SizedBox(height: 12),
-        const Text('Metode pembayaran',
-            style: TextStyle(fontWeight: FontWeight.w700)),
+        const Text(
+          'Metode pembayaran',
+          style: TextStyle(fontWeight: FontWeight.w700),
+        ),
         const SizedBox(height: 8),
         Wrap(
           spacing: 8,
           children: ['QRIS', 'E-Wallet', 'Mobile Banking']
-              .map((m) => ChoiceChip(
-                    label: Text(m),
-                    selected: _payment == m,
-                    onSelected: (_) => setState(() => _payment = m),
-                  ))
+              .map(
+                (m) => ChoiceChip(
+                  label: Text(m),
+                  selected: _payment == m,
+                  onSelected: (_) => setState(() => _payment = m),
+                ),
+              )
               .toList(),
         ),
         const SizedBox(height: 20),
         Row(
           children: [
             const Expanded(
-                child: Text('Total',
-                    style:
-                        TextStyle(fontSize: 16, fontWeight: FontWeight.w700))),
-            Text(rupiah(_total),
-                style: const TextStyle(
-                    color: AppTheme.accentOrange,
-                    fontSize: 20,
-                    fontWeight: FontWeight.w800)),
+              child: Text(
+                'Total',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+              ),
+            ),
+            Text(
+              rupiah(_total),
+              style: const TextStyle(
+                color: AppTheme.accentOrange,
+                fontSize: 20,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
           ],
         ),
         const SizedBox(height: 16),
@@ -879,8 +1004,10 @@ class _BuyerScreenState extends State<BuyerScreen> {
     }
     return _scroll(_loadOrders, [
       if (_errOrders != null) Text(_errOrders!),
-      const Text('Pesanan Saya',
-          style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+      const Text(
+        'Pesanan Saya',
+        style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+      ),
       const SizedBox(height: 12),
       if (_orders.isEmpty && _errOrders == null)
         const Text('Belum ada pesanan.'),
@@ -892,11 +1019,12 @@ class _BuyerScreenState extends State<BuyerScreen> {
           actions: [
             if (menunggu)
               FilledButton(
-                onPressed:
-                    _payingId == toInt(o['id']) ? null : () => _bayar(o),
-                child: Text(_payingId == toInt(o['id'])
-                    ? 'Memproses...'
-                    : 'Lihat Cara Bayar'),
+                onPressed: _payingId == toInt(o['id']) ? null : () => _bayar(o),
+                child: Text(
+                  _payingId == toInt(o['id'])
+                      ? 'Memproses...'
+                      : 'Lihat Cara Bayar',
+                ),
               ),
           ],
         );
@@ -912,7 +1040,9 @@ class _BuyerScreenState extends State<BuyerScreen> {
       body: Column(
         children: [
           AppHeader(
-              title: 'Halo, $nama', subtitle: 'Mau makan di kantin mana hari ini?'),
+            title: 'Halo, $nama',
+            subtitle: 'Mau makan di kantin mana hari ini?',
+          ),
           Expanded(child: tabs[_tab]),
         ],
       ),
@@ -924,7 +1054,9 @@ class _BuyerScreenState extends State<BuyerScreen> {
         }),
         destinations: [
           const NavigationDestination(
-              icon: Icon(Icons.storefront), label: 'Kantin'),
+            icon: Icon(Icons.storefront),
+            label: 'Kantin',
+          ),
           NavigationDestination(
             icon: Badge(
               label: Text('${_cart.length}'),
@@ -934,7 +1066,9 @@ class _BuyerScreenState extends State<BuyerScreen> {
             label: 'Keranjang',
           ),
           const NavigationDestination(
-              icon: Icon(Icons.receipt_long), label: 'Pesanan'),
+            icon: Icon(Icons.receipt_long),
+            label: 'Pesanan',
+          ),
         ],
       ),
     );
