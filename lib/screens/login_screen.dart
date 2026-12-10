@@ -76,12 +76,15 @@ class _LoginScreenState extends State<LoginScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final screenH = MediaQuery.of(context).size.height;
+    final safeTop = MediaQuery.of(context).padding.top;
+    final topGap = (screenH * 0.08).clamp(16.0, 80.0);
     return Scaffold(
       body: Stack(
         children: [
           // Latar belakang gradient di bagian atas
           Container(
-            height: 290,
+            height: 300 + topGap + safeTop,
             decoration: const BoxDecoration(
               gradient: LinearGradient(
                 begin: Alignment.topLeft,
@@ -126,9 +129,10 @@ class _LoginScreenState extends State<LoginScreen> {
 
           // Konten Utama Responsif di Tengah
           SafeArea(
-            child: Center(
+            child: Align(
+              alignment: Alignment.topCenter,
               child: SingleChildScrollView(
-                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+                padding: EdgeInsets.fromLTRB(20, 24 + topGap, 20, 24),
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 440),
                   child: Column(
