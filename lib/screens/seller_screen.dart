@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../core/format.dart';
@@ -41,6 +42,9 @@ class _SellerScreenState extends State<SellerScreen> {
   void initState() {
     super.initState();
     _initJam();
+    _poll = Timer.periodic(const Duration(seconds: 5), (_) {
+      if (mounted) _loadOrders();
+    });
     _loadHistory();
     _loadMenus();
     _loadOrders();
@@ -69,6 +73,14 @@ class _SellerScreenState extends State<SellerScreen> {
         _errMenus = r.message;
       }
     });
+  }
+
+  Timer? _poll;
+
+  @override
+  void dispose() {
+    _poll?.cancel();
+    super.dispose();
   }
 
   Future<void> _loadOrders() async {
@@ -573,7 +585,9 @@ class _SellerScreenState extends State<SellerScreen> {
           ),
           tolak,
         ];
-      case 'Menunggu Pembayaran': // menunggu buyer bayar
+      case 'Menunggu Pembayaran': // sudah diterima: tidak bisa ditolak lagi
+        return [];
+      case '_lama':
         return [tolak];
       case 'Pesanan Masuk':
         return [

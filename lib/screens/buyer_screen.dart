@@ -75,7 +75,10 @@ class _BuyerScreenState extends State<BuyerScreen> {
     super.initState();
     _loadMenus();
     _loadOrders();
-    _poll = Timer.periodic(const Duration(seconds: 15), (_) => _cekNotif());
+    _poll = Timer.periodic(const Duration(seconds: 5), (_) {
+      _cekNotif();
+      _loadOrders();
+    });
   }
 
   @override
