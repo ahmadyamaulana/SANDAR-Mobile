@@ -30,12 +30,17 @@ class _SellerScreenState extends State<SellerScreen> {
   List<Map<String, dynamic>> _orders = [];
   bool _loadingMenus = true;
   bool _loadingOrders = true;
+  Map<String, dynamic> _hist = {};
+  List<Map<String, dynamic>> _histOrders = [];
+  bool _loadingHist = true;
+  String? _errHist;
   String? _errMenus;
   String? _errOrders;
 
   @override
   void initState() {
     super.initState();
+    _loadHistory();
     _loadMenus();
     _loadOrders();
   }
@@ -287,15 +292,20 @@ class _SellerScreenState extends State<SellerScreen> {
     String status, {
     String? code,
     int? cash,
+    int? qris,
   }) async {
     final r = await ApiService.patch('orders/${o['id']}/status', {
       'status': status,
       if (code != null && code.isNotEmpty) 'verification_code': code,
       if (cash != null) 'cash_amount': cash,
+      if (qris != null) 'qris_amount': qris,
     });
     if (!mounted) return;
     _snack(r.message);
-    if (r.ok) _loadOrders();
+    if (r.ok) {
+      _loadOrders();
+      _loadHistory();
+    }
   }
 
   Future<void> _selesaikan(Map<String, dynamic> o) async {
@@ -303,6 +313,7 @@ class _SellerScreenState extends State<SellerScreen> {
     final total = toInt(o['total_price']);
     final kode = TextEditingController();
     final tunaiCtl = TextEditingController();
+    final qrisCtl = TextEditingController();
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -318,7 +329,7 @@ class _SellerScreenState extends State<SellerScreen> {
                   ? 'Terima uang tunai dari pembeli.'
                   : metode == 'QRIS'
                       ? 'Cek bukti pembayaran QRIS di HP pembeli.'
-                      : 'Terima sebagian tunai dan cek bukti QRIS untuk sisanya.'),
+                      : 'Isi nominal tunai dan QRIS. Jumlahnya harus sama dengan total.'),
               const SizedBox(height: 8),
               TextField(
                 controller: kode,
@@ -329,15 +340,18 @@ class _SellerScreenState extends State<SellerScreen> {
                   hintText: '000000',
                 ),
               ),
-              if (metode == 'Gabungan')
+              if (metode == 'Gabungan') ...[
                 TextField(
                   controller: tunaiCtl,
                   keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(
-                    labelText: 'Nominal tunai (Rp)',
-                    helperText: 'Sisanya dianggap QRIS',
-                  ),
+                  decoration: const InputDecoration(labelText: 'Nominal tunai (Rp)'),
                 ),
+                TextField(
+                  controller: qrisCtl,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(labelText: 'Nominal QRIS (Rp)'),
+                ),
+              ],
             ],
           ),
         ),
@@ -349,15 +363,18 @@ class _SellerScreenState extends State<SellerScreen> {
     );
     if (ok != true) return;
     int? tunai;
+    int? qr;
     if (metode == 'Gabungan') {
       final c = int.tryParse(tunaiCtl.text.trim()) ?? 0;
-      if (c <= 0 || c >= total) {
-        _snack('Nominal tunai harus lebih dari 0 dan kurang dari total.');
+      final q = int.tryParse(qrisCtl.text.trim()) ?? 0;
+      if (c <= 0 || q <= 0 || c + q != total) {
+        _snack('Tunai + QRIS harus sama dengan total (${rupiah(total)}), keduanya lebih dari 0.');
         return;
       }
       tunai = c;
+      qr = q;
     }
-    await _ubahStatus(o, 'Diambil', code: kode.text.trim(), cash: tunai);
+    await _ubahStatus(o, 'Diambil', code: kode.text.trim(), cash: tunai, qris: qr);
   }
 
   Widget _scroll(Future<void> Function() onRefresh, List<Widget> children) {
@@ -506,6 +523,96 @@ class _SellerScreenState extends State<SellerScreen> {
     }
   }
 
+  Future<void> _loadHistory() async {
+    final r = await ApiService.get('seller/history');
+    if (!mounted) return;
+    setState(() {
+      _loadingHist = false;
+      if (r.ok) {
+        _hist = Map<String, dynamic>.from(r.data);
+        _histOrders = asMapList(r.data['orders']);
+        _errHist = null;
+      } else {
+        _errHist = r.message;
+      }
+    });
+  }
+
+  Widget _ringkas(String judul, dynamic data) {
+    final m = data is Map ? data : {};
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        boxShadow: [
+          BoxShadow(
+            color: AppTheme.primaryTeal.withValues(alpha: 0.08),
+            blurRadius: 14,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(judul, style: const TextStyle(color: AppTheme.textMuted)),
+          const SizedBox(height: 4),
+          Text(
+            'Omzet ${rupiah(m['revenue'])}',
+            style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            '${toInt(m['orders'])} pesanan • Tunai ${rupiah(m['cash'])} • QRIS ${rupiah(m['qris'])}',
+            style: const TextStyle(fontSize: 12, color: AppTheme.textMuted),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _historyTab() {
+    if (_loadingHist) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    return _scroll(_loadHistory, [
+      if (_errHist != null) Text(_errHist!),
+      const Text(
+        'Riwayat & Omzet',
+        style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+      ),
+      const SizedBox(height: 12),
+      _ringkas('Hari ini', _hist['today']),
+      _ringkas('Bulan ini', _hist['month']),
+      _ringkas('Semua waktu', _hist['total']),
+      const Text('Pesanan selesai', style: TextStyle(fontWeight: FontWeight.w700)),
+      const SizedBox(height: 8),
+      if (_histOrders.isEmpty && _errHist == null)
+        const Text('Belum ada pesanan selesai.'),
+      ..._histOrders.map(
+        (o) => Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(left: 4, bottom: 4),
+              child: Text(
+                'Tunai ${rupiah(o['cash_amount'])} • QRIS ${rupiah(o['qris_amount'])}',
+                style: const TextStyle(fontSize: 12, color: AppTheme.textMuted),
+              ),
+            ),
+            OrderCard(
+              order: o,
+              buyer: o['user'] is Map ? '${o['user']['name']}' : null,
+            ),
+          ],
+        ),
+      ),
+    ]);
+  }
+
   Widget _ordersTab() {
     if (_loadingOrders) {
       return const Center(child: CircularProgressIndicator());
@@ -532,7 +639,7 @@ class _SellerScreenState extends State<SellerScreen> {
   @override
   Widget build(BuildContext context) {
     final nama = widget.user?['name'] ?? 'Penjual';
-    final tabs = [_menuTab(), _ordersTab()];
+    final tabs = [_menuTab(), _ordersTab(), _historyTab()];
     return Scaffold(
       body: Column(
         children: [
@@ -560,6 +667,10 @@ class _SellerScreenState extends State<SellerScreen> {
           NavigationDestination(
             icon: Icon(Icons.receipt_long),
             label: 'Pesanan Masuk',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.bar_chart),
+            label: 'Riwayat',
           ),
         ],
       ),
