@@ -400,7 +400,7 @@ class _BuyerScreenState extends State<BuyerScreen> {
       _pickup = null;
       _tab = 2;
     });
-    _snack('Pesanan dibuat. Silakan lakukan pembayaran.');
+    _snack('Pesanan dikirim ke penjual. Tunggu penjual menerima.');
     _loadOrders();
     _loadMenus();
   }

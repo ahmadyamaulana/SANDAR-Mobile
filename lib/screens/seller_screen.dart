@@ -286,10 +286,12 @@ class _SellerScreenState extends State<SellerScreen> {
     Map<String, dynamic> o,
     String status, {
     String? code,
+    int? cash,
   }) async {
     final r = await ApiService.patch('orders/${o['id']}/status', {
       'status': status,
       if (code != null && code.isNotEmpty) 'verification_code': code,
+      if (cash != null) 'cash_amount': cash,
     });
     if (!mounted) return;
     _snack(r.message);
@@ -297,38 +299,65 @@ class _SellerScreenState extends State<SellerScreen> {
   }
 
   Future<void> _selesaikan(Map<String, dynamic> o) async {
-    final c = TextEditingController();
-    final code = await showDialog<String>(
+    final metode = '${o['payment_method']}';
+    final total = toInt(o['total_price']);
+    final kode = TextEditingController();
+    final tunaiCtl = TextEditingController();
+    final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Kode verifikasi'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Text('Minta 6 digit kode dari pembeli.'),
-            const SizedBox(height: 10),
-            TextField(
-              controller: c,
-              keyboardType: TextInputType.number,
-              maxLength: 6,
-              decoration: const InputDecoration(hintText: '000000'),
-            ),
-          ],
+        title: const Text('Terima pembayaran'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Metode: $metode\nTotal: ${rupiah(total)}'),
+              const SizedBox(height: 8),
+              Text(metode == 'Cash'
+                  ? 'Terima uang tunai dari pembeli.'
+                  : metode == 'QRIS'
+                      ? 'Cek bukti pembayaran QRIS di HP pembeli.'
+                      : 'Terima sebagian tunai dan cek bukti QRIS untuk sisanya.'),
+              const SizedBox(height: 8),
+              TextField(
+                controller: kode,
+                keyboardType: TextInputType.number,
+                maxLength: 6,
+                decoration: const InputDecoration(
+                  labelText: 'Kode verifikasi dari pembeli',
+                  hintText: '000000',
+                ),
+              ),
+              if (metode == 'Gabungan')
+                TextField(
+                  controller: tunaiCtl,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    labelText: 'Nominal tunai (Rp)',
+                    helperText: 'Sisanya dianggap QRIS',
+                  ),
+                ),
+            ],
+          ),
         ),
         actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Batal'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, c.text.trim()),
-            child: const Text('Selesaikan'),
-          ),
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Batal')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Pembayaran Diterima, Selesaikan')),
         ],
       ),
     );
-    if (code == null) return;
-    await _ubahStatus(o, 'Selesai', code: code);
+    if (ok != true) return;
+    int? tunai;
+    if (metode == 'Gabungan') {
+      final c = int.tryParse(tunaiCtl.text.trim()) ?? 0;
+      if (c <= 0 || c >= total) {
+        _snack('Nominal tunai harus lebih dari 0 dan kurang dari total.');
+        return;
+      }
+      tunai = c;
+    }
+    await _ubahStatus(o, 'Diambil', code: kode.text.trim(), cash: tunai);
   }
 
   Widget _scroll(Future<void> Function() onRefresh, List<Widget> children) {
@@ -435,79 +464,21 @@ class _SellerScreenState extends State<SellerScreen> {
     ]);
   }
 
-  Future<void> _konfirmasiBayar(Map<String, dynamic> o) async {
-    final metode = '${o['payment_method']}';
-    final total = toInt(o['total_price']);
-    final cash = TextEditingController();
-    final yakin = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Konfirmasi pembayaran?'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('Metode: $metode\nTotal: ${rupiah(total)}'),
-            const SizedBox(height: 8),
-            Text(metode == 'Cash'
-                ? 'Pastikan uang tunai sudah kamu terima.'
-                : metode == 'QRIS'
-                    ? 'Cek bukti pembayaran QRIS di HP pembeli.'
-                    : 'Terima sebagian tunai dan cek bukti QRIS untuk sisanya.'),
-            if (metode == 'Gabungan')
-              TextField(
-                controller: cash,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(
-                  labelText: 'Nominal tunai (Rp)',
-                  helperText: 'Sisanya dianggap QRIS',
-                ),
-              ),
-          ],
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Belum')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Sudah Diterima')),
-        ],
-      ),
-    );
-    if (yakin != true) return;
-    final body = <String, dynamic>{};
-    if (metode == 'Gabungan') {
-      final c = int.tryParse(cash.text.trim()) ?? 0;
-      if (c <= 0 || c >= total) {
-        _snack('Nominal tunai harus lebih dari 0 dan kurang dari total.');
-        return;
-      }
-      body['cash_amount'] = c;
-    }
-    final r = await ApiService.post('orders/${o['id']}/confirm-payment', body);
-    if (!mounted) return;
-    _snack(r.message);
-    _loadOrders();
-  }
-
   List<Widget> _aksi(Map<String, dynamic> o) {
-    final batal = OutlinedButton(
+    final tolak = OutlinedButton(
       onPressed: () => _ubahStatus(o, 'Dibatalkan'),
-      child: const Text('Batalkan'),
+      child: const Text('Tolak'),
     );
     switch ('${o['status']}') {
-      case 'Menunggu Pembayaran':
-        return [
-          FilledButton(
-            onPressed: () => _konfirmasiBayar(o),
-            child: const Text('Konfirmasi Pembayaran'),
-          ),
-          batal,
-        ];
-      case 'Dibayar':
+      case 'Menunggu Pembayaran': // pesanan lama
+        return [tolak];
+      case 'Pesanan Masuk':
         return [
           FilledButton(
             onPressed: () => _ubahStatus(o, 'Diterima'),
             child: const Text('Terima'),
           ),
-          batal,
+          tolak,
         ];
       case 'Diterima':
         return [
@@ -515,7 +486,6 @@ class _SellerScreenState extends State<SellerScreen> {
             onPressed: () => _ubahStatus(o, 'Diproses'),
             child: const Text('Proses'),
           ),
-          batal,
         ];
       case 'Diproses':
         return [
@@ -523,15 +493,13 @@ class _SellerScreenState extends State<SellerScreen> {
             onPressed: () => _ubahStatus(o, 'Siap Diambil'),
             child: const Text('Siap Diambil'),
           ),
-          batal,
         ];
       case 'Siap Diambil':
         return [
           FilledButton(
             onPressed: () => _selesaikan(o),
-            child: const Text('Sudah Diambil'),
+            child: const Text('Terima Pembayaran & Selesaikan'),
           ),
-          batal,
         ];
       default:
         return [];
