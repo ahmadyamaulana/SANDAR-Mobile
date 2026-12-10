@@ -40,6 +40,7 @@ class _SellerScreenState extends State<SellerScreen> {
   @override
   void initState() {
     super.initState();
+    _initJam();
     _loadHistory();
     _loadMenus();
     _loadOrders();
@@ -364,11 +365,112 @@ class _SellerScreenState extends State<SellerScreen> {
     );
   }
 
+  // ---- Jam operasional (diatur penjual) ----
+  String _buka = '07:00';
+  String _tutup = '18:00';
+  String _terakhir = '17:30';
+  bool _isOpen = true;
+
+  void _initJam() {
+    final u = widget.user;
+    if (u == null) return;
+    _buka = '${u['open_time'] ?? _buka}';
+    _tutup = '${u['close_time'] ?? _tutup}';
+    _terakhir = '${u['last_order_time'] ?? _terakhir}';
+    _isOpen = u['is_open'] != false;
+  }
+
+  Future<String?> _pilihWaktu(String awal) async {
+    final p = awal.split(':');
+    final t = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay(
+        hour: int.tryParse(p[0]) ?? 7,
+        minute: p.length > 1 ? (int.tryParse(p[1]) ?? 0) : 0,
+      ),
+    );
+    if (t == null) return null;
+    return '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+  }
+
+  Future<void> _simpanJam({
+    String? buka,
+    String? tutup,
+    String? terakhir,
+    bool? isOpen,
+  }) async {
+    final r = await ApiService.put('seller/hours', {
+      'open_time': buka ?? _buka,
+      'close_time': tutup ?? _tutup,
+      'last_order_time': terakhir ?? _terakhir,
+      'is_open': isOpen ?? _isOpen,
+    });
+    if (!mounted) return;
+    _snack(r.message);
+    if (r.ok) {
+      setState(() {
+        _buka = buka ?? _buka;
+        _tutup = tutup ?? _tutup;
+        _terakhir = terakhir ?? _terakhir;
+        _isOpen = isOpen ?? _isOpen;
+      });
+    }
+  }
+
+  Widget _jamCard() {
+    Widget baris(String label, String nilai, ValueChanged<String> simpan) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Row(
+          children: [
+            Expanded(child: Text(label)),
+            OutlinedButton(
+              onPressed: () async {
+                final w = await _pilihWaktu(nilai);
+                if (w != null) simpan(w);
+              },
+              child: Text(nilai),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 16),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Jam Operasional',
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Kantin buka'),
+            subtitle: const Text('Matikan untuk menutup sementara'),
+            value: _isOpen,
+            onChanged: (v) => _simpanJam(isOpen: v),
+          ),
+          baris('Jam buka', _buka, (w) => _simpanJam(buka: w)),
+          baris('Pesanan terakhir', _terakhir, (w) => _simpanJam(terakhir: w)),
+          baris('Jam tutup', _tutup, (w) => _simpanJam(tutup: w)),
+        ],
+      ),
+    );
+  }
+
   Widget _menuTab() {
     if (_loadingMenus) {
       return const Center(child: CircularProgressIndicator());
     }
     return _scroll(_loadMenus, [
+      _jamCard(),
       if (_errMenus != null) Text(_errMenus!),
       const Text(
         'Menu Saya',

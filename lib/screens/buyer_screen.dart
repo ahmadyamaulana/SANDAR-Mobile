@@ -356,12 +356,33 @@ class _BuyerScreenState extends State<BuyerScreen> {
     return p > m ? p : m;
   });
 
+  Map<String, dynamic> get _jamKantin {
+    if (_cart.isEmpty) return {};
+    final s = _cart.first.menu['seller'];
+    return s is Map ? Map<String, dynamic>.from(s) : {};
+  }
+
+  int _menitDari(String hhmm, int cadangan) {
+    final p = hhmm.split(':');
+    if (p.length < 2) return cadangan;
+    return (int.tryParse(p[0]) ?? 0) * 60 + (int.tryParse(p[1]) ?? 0);
+  }
+
   Future<void> _pilihJam() async {
     final t = await showTimePicker(
       context: context,
       initialTime: _pickup ?? TimeOfDay.now(),
     );
-    if (t != null) setState(() => _pickup = t);
+    if (t == null) return;
+    final j = _jamKantin;
+    final buka = '${j['open_time'] ?? '07:00'}';
+    final tutup = '${j['close_time'] ?? '18:00'}';
+    final menit = t.hour * 60 + t.minute;
+    if (menit < _menitDari(buka, 420) || menit > _menitDari(tutup, 1080)) {
+      _snack('Jam pengambilan harus antara $buka dan $tutup.');
+      return;
+    }
+    setState(() => _pickup = t);
   }
 
   Future<void> _checkout() async {
@@ -941,7 +962,7 @@ class _BuyerScreenState extends State<BuyerScreen> {
           Padding(
             padding: const EdgeInsets.only(top: 8, left: 4),
             child: Text(
-              'Estimasi penyiapan \u00B1$_estimasi menit',
+              'Estimasi penyiapan \u00B1$_estimasi menit. Jam kerja ${_jamKantin['open_time'] ?? '07:00'}-${_jamKantin['close_time'] ?? '18:00'}, pesan maks ${_jamKantin['last_order_time'] ?? '17:30'}',
               style: const TextStyle(color: AppTheme.textMuted, fontSize: 12),
             ),
           ),
