@@ -11,7 +11,7 @@ class AdminScreen extends StatefulWidget {
 
 class _AdminScreenState extends State<AdminScreen> {
   List sellers = [];
-  Map<String, dynamic> report = {};
+  
   bool loading = true;
 
   @override
@@ -26,11 +26,11 @@ class _AdminScreenState extends State<AdminScreen> {
   Future<void> _load() async {
     setState(() => loading = true);
     final r = await ApiService.get('admin/sellers');
-    final rep = await ApiService.get('admin/reports/sales');
+    
     if (!mounted) return;
     setState(() {
       sellers = (r.data['sellers'] as List?) ?? [];
-      report = rep.data;
+      
       loading = false;
     });
   }
@@ -115,15 +115,7 @@ class _AdminScreenState extends State<AdminScreen> {
               : RefreshIndicator(
                   onRefresh: _load,
                   child: ListView(padding: const EdgeInsets.all(16), children: [
-                    Card(
-                      child: ListTile(
-                        leading: const Icon(Icons.bar_chart),
-                        title: Text('Bulan ${report['month'] ?? '-'}'),
-                        subtitle: Text(
-                            '${report['total_orders'] ?? 0} pesanan • Rp ${report['total_revenue'] ?? 0}'),
-                      ),
-                    ),
-                    const SizedBox(height: 8),
+                    
                     if (sellers.isEmpty)
                       const Padding(
                           padding: EdgeInsets.all(24),
