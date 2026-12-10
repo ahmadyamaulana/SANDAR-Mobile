@@ -436,27 +436,52 @@ class _SellerScreenState extends State<SellerScreen> {
   }
 
   Future<void> _konfirmasiBayar(Map<String, dynamic> o) async {
+    final metode = '${o['payment_method']}';
+    final total = toInt(o['total_price']);
+    final cash = TextEditingController();
     final yakin = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Konfirmasi pembayaran?'),
-        content: const Text(
-          'Pastikan pembayaran dari pembeli sudah kamu terima. Setelah dikonfirmasi, pembeli mendapat nomor antrean dan kode verifikasi.',
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Metode: $metode\nTotal: ${rupiah(total)}'),
+            const SizedBox(height: 8),
+            Text(metode == 'Cash'
+                ? 'Pastikan uang tunai sudah kamu terima.'
+                : metode == 'QRIS'
+                    ? 'Cek bukti pembayaran QRIS di HP pembeli.'
+                    : 'Terima sebagian tunai dan cek bukti QRIS untuk sisanya.'),
+            if (metode == 'Gabungan')
+              TextField(
+                controller: cash,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(
+                  labelText: 'Nominal tunai (Rp)',
+                  helperText: 'Sisanya dianggap QRIS',
+                ),
+              ),
+          ],
         ),
         actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Belum'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Sudah Diterima'),
-          ),
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Belum')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Sudah Diterima')),
         ],
       ),
     );
     if (yakin != true) return;
-    final r = await ApiService.post('orders/${o['id']}/confirm-payment');
+    final body = <String, dynamic>{};
+    if (metode == 'Gabungan') {
+      final c = int.tryParse(cash.text.trim()) ?? 0;
+      if (c <= 0 || c >= total) {
+        _snack('Nominal tunai harus lebih dari 0 dan kurang dari total.');
+        return;
+      }
+      body['cash_amount'] = c;
+    }
+    final r = await ApiService.post('orders/${o['id']}/confirm-payment', body);
     if (!mounted) return;
     _snack(r.message);
     _loadOrders();

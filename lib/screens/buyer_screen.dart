@@ -406,96 +406,36 @@ class _BuyerScreenState extends State<BuyerScreen> {
   }
 
   Future<void> _bayar(Map<String, dynamic> o) async {
-    setState(() => _payingId = toInt(o['id']));
-    final r = await ApiService.post('orders/${o['id']}/payment');
-    if (!mounted) return;
-    if (!r.ok) {
-      setState(() => _payingId = null);
-      _snack(r.message);
-      _loadOrders();
-      return;
-    }
-
-    final pay = r.data['payment'] is Map
-        ? Map<String, dynamic>.from(r.data['payment'])
-        : <String, dynamic>{};
-    final simulasi = pay['simulation'] == true;
-    final batas = DateTime.tryParse('${pay['expires_at']}')?.toLocal();
-
-    final lanjut = await showDialog<bool>(
+    final m = '${o['payment_method']}';
+    final petunjuk = m == 'Cash'
+        ? 'Bayar tunai langsung ke penjual di kantin.'
+        : m == 'QRIS'
+            ? 'Scan QRIS yang ada di kantin, lalu tunjukkan bukti pembayaran ke penjual.'
+            : 'Bayar sebagian tunai ke penjual, sisanya lewat QRIS di kantin. Tunjukkan bukti QRIS ke penjual.';
+    await showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Selesaikan Pembayaran'),
+        title: const Text('Cara Pembayaran'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Metode: ${pay['method']}'),
+            Text('Metode: $m'),
             Text(
-              'Total: ${rupiah(pay['amount'])}',
+              'Total: ${rupiah(o['total_price'])}',
               style: const TextStyle(fontWeight: FontWeight.w700),
             ),
-            Text('Referensi: ${pay['reference']}'),
-            if (batas != null)
-              Text(
-                'Bayar sebelum ${TimeOfDay.fromDateTime(batas).format(ctx)}',
-              ),
             const SizedBox(height: 10),
-            // Konfirmasi pembayaran dilakukan penjual
-            const Text(
-              'Setelah membayar, tunggu penjual mengonfirmasi. Nomor antrean dan kode verifikasi muncul setelah dikonfirmasi.',
-              style: TextStyle(fontWeight: FontWeight.w600),
-            ),
+            Text(petunjuk),
             const SizedBox(height: 8),
-            Text(
-              '${pay['instruction']}',
-              style: const TextStyle(color: AppTheme.textMuted),
+            const Text(
+              'Setelah penjual mengonfirmasi, nomor antrean dan kode verifikasi muncul di sini. Tunjukkan kode itu ke penjual saat mengambil pesanan.',
+              style: TextStyle(color: AppTheme.textMuted),
             ),
           ],
         ),
         actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Nanti'),
-          ),
-          if (simulasi)
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('Simulasikan Bayar'),
-            ),
-        ],
-      ),
-    );
-
-    if (lanjut != true) {
-      if (mounted) setState(() => _payingId = null);
-      return;
-    }
-
-    final s = await ApiService.post('orders/${o['id']}/simulate-payment');
-    if (!mounted) return;
-    setState(() => _payingId = null);
-    if (!s.ok) {
-      _snack(s.message);
-      return;
-    }
-    await _loadOrders();
-    if (!mounted) return;
-    final order = s.data['order'];
-    final antrean = order is Map ? order['queue_number'] : '-';
-    final code = order is Map ? order['verification_code'] : '-';
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Pembayaran berhasil'),
-        content: Text(
-          'Nomor antrean: $antrean\nKode verifikasi: $code\n\nTunjukkan kode ini ke penjual saat mengambil pesanan.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('OK'),
-          ),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('OK')),
         ],
       ),
     );
@@ -958,7 +898,7 @@ class _BuyerScreenState extends State<BuyerScreen> {
         const SizedBox(height: 8),
         Wrap(
           spacing: 8,
-          children: ['QRIS', 'E-Wallet', 'Mobile Banking']
+          children: ['Cash', 'QRIS', 'Gabungan']
               .map(
                 (m) => ChoiceChip(
                   label: Text(m),
