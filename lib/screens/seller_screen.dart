@@ -309,28 +309,28 @@ class _SellerScreenState extends State<SellerScreen> {
   }
 
   Future<void> _selesaikan(Map<String, dynamic> o) async {
-    final metode = '${o['payment_method']}';
-    final total = toInt(o['total_price']);
     final kode = TextEditingController();
-    final tunaiCtl = TextEditingController();
-    final qrisCtl = TextEditingController();
+    final items = asMapList(o['items']);
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Terima pembayaran'),
+        title: const Text('Validasi pesanan'),
         content: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('Metode: $metode\nTotal: ${rupiah(total)}'),
-              const SizedBox(height: 8),
-              Text(metode == 'Cash'
-                  ? 'Terima uang tunai dari pembeli.'
-                  : metode == 'QRIS'
-                      ? 'Cek bukti pembayaran QRIS di HP pembeli.'
-                      : 'Isi nominal tunai dan QRIS. Jumlahnya harus sama dengan total.'),
-              const SizedBox(height: 8),
+              const Text(
+                'Cocokkan isi pesanan dengan yang ditunjukkan pembeli:',
+                style: TextStyle(fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 6),
+              ...items.map((i) {
+                final addons = asMapList(i['addons']).map((a) => '${a['name']}').join(', ');
+                final nama = i['menu'] is Map ? '${i['menu']['name']}' : 'Menu';
+                return Text('${i['quantity']}x $nama${addons.isEmpty ? '' : ' (+ $addons)'}');
+              }),
+              const SizedBox(height: 10),
               TextField(
                 controller: kode,
                 keyboardType: TextInputType.number,
@@ -340,41 +340,17 @@ class _SellerScreenState extends State<SellerScreen> {
                   hintText: '000000',
                 ),
               ),
-              if (metode == 'Gabungan') ...[
-                TextField(
-                  controller: tunaiCtl,
-                  keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(labelText: 'Nominal tunai (Rp)'),
-                ),
-                TextField(
-                  controller: qrisCtl,
-                  keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(labelText: 'Nominal QRIS (Rp)'),
-                ),
-              ],
             ],
           ),
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Batal')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Pembayaran Diterima, Selesaikan')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Selesaikan')),
         ],
       ),
     );
     if (ok != true) return;
-    int? tunai;
-    int? qr;
-    if (metode == 'Gabungan') {
-      final c = int.tryParse(tunaiCtl.text.trim()) ?? 0;
-      final q = int.tryParse(qrisCtl.text.trim()) ?? 0;
-      if (c <= 0 || q <= 0 || c + q != total) {
-        _snack('Tunai + QRIS harus sama dengan total (${rupiah(total)}), keduanya lebih dari 0.');
-        return;
-      }
-      tunai = c;
-      qr = q;
-    }
-    await _ubahStatus(o, 'Diambil', code: kode.text.trim(), cash: tunai, qris: qr);
+    await _ubahStatus(o, 'Diambil', code: kode.text.trim());
   }
 
   Widget _scroll(Future<void> Function() onRefresh, List<Widget> children) {
@@ -515,7 +491,7 @@ class _SellerScreenState extends State<SellerScreen> {
         return [
           FilledButton(
             onPressed: () => _selesaikan(o),
-            child: const Text('Terima Pembayaran & Selesaikan'),
+            child: const Text('Validasi & Selesaikan'),
           ),
         ];
       default:
