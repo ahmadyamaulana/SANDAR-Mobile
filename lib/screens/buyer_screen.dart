@@ -61,6 +61,7 @@ class _BuyerScreenState extends State<BuyerScreen> {
   String? _errOrders;
   TimeOfDay? _pickup;
   String _payment = 'QRIS';
+  final TextEditingController _noteCtl = TextEditingController();
   bool _sending = false;
   int? _payingId;
   Timer? _poll;
@@ -81,6 +82,7 @@ class _BuyerScreenState extends State<BuyerScreen> {
   void dispose() {
     _poll?.cancel();
     _cariCtl.dispose();
+    _noteCtl.dispose();
     super.dispose();
   }
 
@@ -398,6 +400,7 @@ class _BuyerScreenState extends State<BuyerScreen> {
     final r = await ApiService.post('orders', {
       'pickup_time': jam,
       'payment_method': _payment,
+      if (_noteCtl.text.trim().isNotEmpty) 'note': _noteCtl.text.trim(),
       'items': _cart
           .map(
             (c) => {
@@ -421,11 +424,12 @@ class _BuyerScreenState extends State<BuyerScreen> {
       _pickup = null;
       _tab = 2;
     });
-    _snack('Pesanan dibuat. Silakan bayar.');
+    _snack('Pesanan dikirim ke penjual. Tunggu konfirmasi, lalu bayar.');
+    _noteCtl.clear();
     final baru = r.data['order'];
     if (baru is Map) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _bayar(Map<String, dynamic>.from(baru));
+        // pembayaran dilakukan setelah penjual menerima pesanan
       });
     }
     _loadOrders();
@@ -958,6 +962,21 @@ class _BuyerScreenState extends State<BuyerScreen> {
             style: const TextStyle(fontWeight: FontWeight.w700),
           ),
         ),
+        Padding(
+          padding: const EdgeInsets.only(top: 12),
+          child: TextField(
+            controller: _noteCtl,
+            maxLength: 255,
+            maxLines: 2,
+            decoration: const InputDecoration(
+              labelText: 'Catatan untuk penjual (opsional)',
+              hintText: 'Contoh: jangan pedas, tanpa bawang',
+              filled: true,
+              fillColor: Colors.white,
+              border: OutlineInputBorder(),
+            ),
+          ),
+        ),
         if (_estimasi > 0)
           Padding(
             padding: const EdgeInsets.only(top: 8, left: 4),
@@ -1031,7 +1050,7 @@ class _BuyerScreenState extends State<BuyerScreen> {
         final menunggu = o['status'] == 'Menunggu Pembayaran';
         return OrderCard(
           order: o,
-          showCode: !menunggu && o['status'] != 'Dibatalkan',
+          showCode: !menunggu && !['Dibatalkan', 'Menunggu Konfirmasi'].contains(o['status']),
           actions: [
             if (menunggu)
               FilledButton(

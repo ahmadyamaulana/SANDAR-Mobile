@@ -1,4 +1,4 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 import '../core/format.dart';
 import '../core/theme/app_theme.dart';
 
@@ -70,6 +70,12 @@ class OrderCard extends StatelessWidget {
           Text(
               'Ambil jam ${order['pickup_time'] ?? '-'}  •  ${order['payment_method'] ?? '-'}',
               style: const TextStyle(color: AppTheme.textMuted, fontSize: 13)),
+          if ('${order['note'] ?? ''}'.trim().isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text('Catatan: ${order['note']}',
+                  style: const TextStyle(fontSize: 13, fontStyle: FontStyle.italic)),
+            ),
           const Divider(height: 24),
           ...items.map((it) {
             final menu = it['menu'];

@@ -1,4 +1,4 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 
 int toInt(dynamic v) =>
     v is int ? v : (v is num ? v.toInt() : (int.tryParse('$v') ?? 0));
@@ -17,12 +17,14 @@ List<Map<String, dynamic>> asMapList(dynamic v) {
 
 Color statusColor(String s) {
   switch (s) {
+    case 'Menunggu Konfirmasi':
     case 'Menunggu Pembayaran':
       return const Color(0xFFF59E0B);
     case 'Diproses':
       return const Color(0xFF2563EB);
     case 'Siap Diambil':
       return const Color(0xFF0F6B6E);
+    case 'Diambil':
     case 'Selesai':
       return const Color(0xFF16A34A);
     case 'Dibatalkan':

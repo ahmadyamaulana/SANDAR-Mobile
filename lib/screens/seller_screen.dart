@@ -565,7 +565,15 @@ class _SellerScreenState extends State<SellerScreen> {
       child: const Text('Tolak'),
     );
     switch ('${o['status']}') {
-      case 'Menunggu Pembayaran': // pesanan lama
+      case 'Menunggu Konfirmasi':
+        return [
+          FilledButton(
+            onPressed: () => _ubahStatus(o, 'Menunggu Pembayaran'),
+            child: const Text('Terima'),
+          ),
+          tolak,
+        ];
+      case 'Menunggu Pembayaran': // menunggu buyer bayar
         return [tolak];
       case 'Pesanan Masuk':
         return [
